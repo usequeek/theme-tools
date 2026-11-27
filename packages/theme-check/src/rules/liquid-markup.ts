@@ -1,7 +1,7 @@
 import { closestRuleId } from '../utils/closest-id.js';
 import type { Finding, Rule, ThemeContext } from '../types.js';
 import {
-  FILTERS, ISLAND_ARG, ISLAND_NAME, ISLANDS, REPARENTING_ELEMENTS, RESERVED_WORDS, TAGS, UNSUPPORTED_FILTER_PREFIXES,
+  FILTERS, table, ISLAND_ARG, ISLAND_NAME, ISLANDS, REPARENTING_ELEMENTS, RESERVED_WORDS, TAGS, UNSUPPORTED_FILTER_PREFIXES,
   UNSUPPORTED_FILTER_REASONS, UNSUPPORTED_TAG_REASONS, MAX_COMPLEXITY, MAX_LIQUID_FILE_BYTES, MAX_NESTING_DEPTH,
 } from '../liquid/registry.js';
 import {
@@ -110,7 +110,16 @@ export const reservedWordRule = perFile(
 // ---------------------------------------------------------------------------------------------------------------------
 // attributes, scripts and escaping
 
-const startsWithData = (name: unknown): boolean => leadingText(name).toLowerCase().startsWith('data-');
+/**
+ * What an attribute name built with Liquid could become, judged from the text before its first piece of Liquid:
+ * `aria-{{ k }}` and `data-al-{{ k }}` can never be a handler or a reserved name, `on{{ k }}`, `{{ k }}` and `data-{{ k }}` can.
+ */
+function dynamicNameRisk(name: unknown): 'handler' | 'reserved' | null {
+  const prefix = leadingText(name).toLowerCase();
+  if ('on'.startsWith(prefix) || prefix.startsWith('on')) return 'handler';
+  if ('data-qk-'.startsWith(prefix) || prefix.startsWith('data-qk-')) return 'reserved';
+  return null;
+}
 
 export const reservedAttributeRule = perFile(
   'liquid/reserved-attribute',
@@ -123,8 +132,8 @@ export const reservedAttributeRule = perFile(
       if (name?.startsWith('data-qk-')) {
         findings.push(atNode(context, 'liquid/reserved-attribute', 'reject', file, node, `\`${name}\` is reserved for Queek's own markup (section wrappers, the engine marker, pending state); the splice removes it from a theme's output`,
           'Use another `data-` prefix of your own, or a `data-queek-*` behaviour binding from the runtime (for example `data-queek-action`).'));
-      } else if (name === null && startsWithData(node.name)) {
-        findings.push(atNode(context, 'liquid/reserved-attribute', 'reject', file, node, 'a `data-` attribute name is built with Liquid, which hides it from the check for the reserved `data-qk-*` names',
+      } else if (name === null && dynamicNameRisk(node.name) === 'reserved') {
+        findings.push(atNode(context, 'liquid/reserved-attribute', 'reject', file, node, 'an attribute name is built with Liquid in a way that could spell a reserved `data-qk-*` name, which hides it from the check',
           'Write the attribute name out, one `{% if %}` branch per name.'));
       }
     });
@@ -212,7 +221,7 @@ function withoutControlOrSpace(text: string): string {
   return kept.join('');
 }
 
-const NAMED_ENTITIES: Record<string, string> = { colon: ':', tab: '\t', newline: '\n', nbsp: ' ', lpar: '(', rpar: ')' };
+const NAMED_ENTITIES = table<string>({ colon: ':', tab: '\t', newline: '\n', nbsp: ' ', lpar: '(', rpar: ')' });
 function decodeEntities(text: string): string {
   return text.replace(/&#x([0-9a-f]+);?|&#(\d+);?|&([a-z]+);?/gi, (match: string, hex?: string, decimal?: string, name?: string) => {
     const code = hex ? Number.parseInt(hex, 16) : decimal ? Number.parseInt(decimal, 10) : null;
@@ -291,7 +300,7 @@ export const noInlineScriptRule = perFile(
       if (!isAttribute(node)) return;
       const name = attributeName(node);
       if (name === null) {
-        if (!startsWithData(node.name)) flag(node, 'an attribute name is built with Liquid, which hides handlers like `onclick` from the checks', 'Write the attribute name out, one `{% if %}` branch per name.', ancestors);
+        if (dynamicNameRisk(node.name) === 'handler') flag(node, 'an attribute name is built with Liquid in a way that could spell a handler like `onclick`, which hides it from the checks', 'Write the attribute name out, one `{% if %}` branch per name, or keep a fixed prefix such as `aria-{{ key }}`.', ancestors);
         return;
       }
       if (/^on[a-z]/.test(name)) {
@@ -307,6 +316,20 @@ export const noInlineScriptRule = perFile(
     return findings;
   },
 );
+
+/** An attribute value as text: Liquid output that is a literal is put in; any other output becomes a gap that could be any text. */
+const GAP = '\uE000';
+function valueWithGaps(value: unknown): string {
+  let text = '';
+  for (const part of (Array.isArray(value) ? value : []) as Node[]) {
+    if (part.type === 'TextNode') text += part.value;
+    else if (part.type === 'LiquidVariableOutput' && part.markup?.type === 'LiquidVariable' && part.markup.expression?.type === 'String' && (part.markup.filters ?? []).length === 0) text += String(part.markup.expression.value);
+    else text += GAP;
+  }
+  return text;
+}
+/** `</noscript`, with a gap allowed between any two of its characters, so Liquid cannot split it past the check. */
+const NOSCRIPT_CLOSE = new RegExp([...'</noscript'].join(`${GAP}*`), 'i');
 
 const FOREIGN_PARENTS = new Set(['svg', 'math', 'noscript']);
 const RAW_TEXT_ELEMENTS = new Set(['style', 'script', 'title', 'textarea', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript']);
@@ -326,7 +349,7 @@ export const noRawTextInForeignRule = perFile(
             name === 'title' ? 'Name the svg with `role="img"` and `aria-label` instead of a `<title>` child.' : `Move the \`<${name}>\` out of the \`<${inside}>\`.`));
         }
       }
-      if (isAttribute(node) && parents.includes('noscript') && /<\/noscript/i.test(((node.value ?? []) as Node[]).filter((part) => part.type === 'TextNode').map((part) => part.value).join(' '))) {
+      if (isAttribute(node) && parents.includes('noscript') && NOSCRIPT_CLOSE.test(valueWithGaps(node.value))) {
         findings.push(atNode(context, 'liquid/no-raw-text-in-foreign', 'reject', file, node, 'an attribute inside `<noscript>` contains `</noscript`, which ends the element early', 'Remove the text from the attribute value.'));
       }
     });
@@ -658,7 +681,7 @@ export const complexityRule = perFile('liquid/complexity', `a file's branches an
 });
 
 const REMOTE = /^(?:https?:)?\/\//i;
-const REMOTE_ATTRIBUTES: Record<string, string[]> = { img: ['src'], source: ['src', 'srcset'], video: ['src', 'poster'], audio: ['src'], link: ['href'], script: ['src'] };
+const REMOTE_ATTRIBUTES = table<string[]>({ img: ['src'], source: ['src', 'srcset'], video: ['src', 'poster'], audio: ['src'], link: ['href'], script: ['src'] });
 
 export const remoteAssetRule = perFile('liquid/remote-asset', 'images, media and stylesheets come from the theme or the store, not from another host', (context, file) => {
   const findings: Finding[] = [];

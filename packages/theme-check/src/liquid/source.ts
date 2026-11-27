@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { toLiquidHtmlAST } from '@shopify/liquid-html-parser';
 import { finding, type Finding, type Severity, type ThemeContext } from '../types.js';
+import { isFirstParty } from './first-party.js';
 import { SCRIPT_EXTENSION } from './registry.js';
 
 /** The public description of every `liquid/*` rule; each finding links to its heading. */
@@ -37,7 +38,7 @@ export interface LiquidTheme {
   /** True when the folder holds any Liquid. Every `liquid/*` rule is silent on a theme that does not. */
   present: boolean;
   slug: string;
-  /** True only when Queek's own pipeline said so (`CheckEnv.firstParty`); never read from the theme's files. */
+  /** True only when Queek's own pipeline said so (`CheckEnv.firstParty`, read before theme code ran); never read from the theme. */
   firstParty: boolean;
   files: LiquidFile[];
   byPath: Map<string, LiquidFile>;
@@ -179,7 +180,7 @@ export function liquidTheme(context: ThemeContext): LiquidTheme {
   const theme: LiquidTheme = {
     present: files.length > 0,
     slug: slugOf(context),
-    firstParty: context.env.firstParty === true,
+    firstParty: isFirstParty(context),
     files,
     byPath: new Map(files.map((file) => [file.path, file])),
     css: read(cssFiles),
@@ -205,7 +206,11 @@ function linkedStylesheets(files: LiquidFile[]): { assets: string[]; unreadable:
   const unreadable: Array<{ file: string; line: number; href: string }> = [];
   for (const file of files) {
     walkFile(file, (node) => {
-      if (!isElement(node) || elementName(node) !== 'link' || !/(?:^|\s)stylesheet(?:\s|$)/i.test(attributeText(node, 'rel') ?? '')) return;
+      if (!isElement(node) || elementName(node) !== 'link') return;
+      // A `rel` built with Liquid might be `stylesheet`, so it is read as one.
+      const rel = attributesOf(node).find((attribute) => attributeName(attribute) === 'rel');
+      const relText = rel ? staticText(rel.value) : '';
+      if (!rel || (relText !== null && !/(?:^|\s)stylesheet(?:\s|$)/i.test(relText))) return;
       const href = attributesOf(node).find((attribute) => attributeName(attribute) === 'href');
       const name = href ? assetNameOf(href.value) : null;
       if (name !== null) assets.add(`assets/${name}`);

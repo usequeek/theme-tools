@@ -1,4 +1,5 @@
 import { loadContext } from './context.js';
+import { firstPartyOption, markFirstParty } from './liquid/first-party.js';
 import { ANALYSIS_RULES } from './rules/analysis.js';
 import { LIQUID_RULES } from './rules/liquid.js';
 import { STATIC_RULES } from './rules/static.js';
@@ -48,7 +49,11 @@ export interface CheckResult {
 
 /** Every finding for the theme in `themeDir`. No `reject` finding means it will pass these checks on submission. */
 export async function checkTheme(themeDir: string, options: CheckOptions = {}): Promise<CheckResult> {
-  const context = await loadContext(themeDir, options.env);
+  // Before any theme code runs: loading the context executes the theme's own TypeScript in this process.
+  const firstParty = firstPartyOption(options.env);
+  const { firstParty: _option, ...env } = { ...options.env };
+  const context = await loadContext(themeDir, env);
+  markFirstParty(context, firstParty);
   const view = options.vocabulary
     ? vocabularyViewOf(options.vocabulary.data)
     : bundledVocabularyView;

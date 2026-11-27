@@ -30,6 +30,8 @@ describe('liquid/no-inline-script: ways round a script ban', () => {
     ['a half-built handler name', card("<div on{{ 'click' }}=\"x()\"></div>"), 1, 'attribute name is built with Liquid'],
     ['an element name built with Liquid', card("<{{ 'script' }}>alert(1)</{{ 'script' }}>"), 1, 'element name is built with Liquid'],
     ['a heading level built with Liquid', card('<h{{ level }}>x</h{{ level }}>'), 1, 'element name is built with Liquid'],
+    ['a name that could start with on', card("<div o{{ 'nclick' }}=\"x()\"></div>"), 1],
+    ['a name that is only Liquid plus a suffix', card("<div {{ 'x' }}-y=\"1\"></div>"), 1],
     ['a name built with Liquid inside svg', card("<svg><{{ 'style' }}>a{}</{{ 'style' }}></svg>"), 1],
     ['an entity-hidden scheme (decimal)', card('<a href="&#106;avascript:alert(1)">x</a>'), 1, 'javascript:'],
     ['an entity-hidden scheme (hex, no semicolon)', card('<a href="&#x6a avascript:alert(1)">x</a>'), 0],
@@ -51,6 +53,8 @@ describe('liquid/no-inline-script: ways round a script ban', () => {
     ['a heading written out per branch', card('{% if level == 2 %}<h2>x</h2>{% else %}<h3>x</h3>{% endif %}')],
     ['a script that is data on the tag itself', card('<script type="application/json" data-x>{{ x | json }}</script>')],
     ['the word javascript in text and a plain link', card('<a href="/javascript-guide">javascript: not a scheme here</a>')],
+    ['an aria name with a Liquid tail', card('<div aria-{{ key }}="x"></div>')],
+    ['a data-al name with a Liquid tail', card('<div data-al-{{ key }}="x"></div>')],
     ['a base-looking class and a plain style', card('<div class="base" style="color:red"></div>')],
   ]);
 });
@@ -59,8 +63,15 @@ describe('liquid/reserved-attribute and liquid/no-raw-text-in-foreign: hidden na
   table('liquid/reserved-attribute', [
     ['a data-qk name split by Liquid', card("<div data-{{ 'qk' }}-x></div>"), 1, 'built with Liquid'],
     ['a data-qk attribute inside {% raw %}', card('{% raw %}<div data-qk-h="1"></div>{% endraw %}'), 1],
-  ], [['an ordinary data name built with no Liquid', card('<div data-x-qk="1"></div>')]]);
+    ['data- followed by Liquid, which could be data-qk-', card('<div data-{{ k }}="1"></div>'), 1, 'could spell a reserved'],
+    ['a name that could start with data-q', card('<div data-q{{ k }}="1"></div>'), 1],
+  ], [
+    ['an ordinary data name built with no Liquid', card('<div data-x-qk="1"></div>')],
+    ['aria and data-al names with a Liquid tail', card('<div aria-{{ key }}="x" data-al-{{ key }}="y"></div>')],
+  ]);
   table('liquid/no-raw-text-in-foreign', [
+    ['</noscript split by a literal Liquid output', card("<noscript><img title=\"</nos{{ '' }}cript><img onerror=x>\" alt=\"\"></noscript>"), 1],
+    ['</noscript split by an unknown Liquid output', card('<noscript><img title="</{{ x }}noscript>" alt=""></noscript>'), 1],
     ['</noscript after a Liquid output in a noscript attribute', card('<noscript><img title="{{ x }}</noscript><img onerror=x>" alt=""></noscript>'), 1],
     ['an uppercase <SVG> with a <style>', card('<SVG><style>a{}</style></SVG>'), 1],
     ['a <style> inside svg inside {% raw %}', card('{% raw %}<svg><style>a{}</style></svg>{% endraw %}'), 1],
@@ -113,6 +124,8 @@ describe('liquid/css-scoped and liquid/no-core-flow-styles: CSS wherever it is w
     ['a stylesheet linked from a remote host', card('<link rel="stylesheet" href="https://x.test/a.css">'), 1, 'cannot read'],
     ['a stylesheet with a computed address', card('<link rel="stylesheet" href="{{ url }}">'), 1],
     ['a linked asset with an unscoped selector (liquid.ts present)', { ...card('<link rel="stylesheet" href="{{ \'evil.css\' | asset_url }}">'), 'liquid.ts': "import './theme.css';\n", 'theme.css': '.theme-demo a { x: y }', 'assets/evil.css': 'body { x: y }' }, 1, '`body` is not under'],
+    ['a linked stylesheet whose rel is built with Liquid', { ...card('<link rel="{{ r }}" href="{{ \'evil.css\' | asset_url }}">'), 'liquid.ts': "import './theme.css';\n", 'theme.css': '.theme-demo a { x: y }', 'assets/evil.css': 'body { x: y }' }, 1, '`body` is not under'],
+    ['a link with a built rel and a remote address', card('<link rel="{{ r }}" href="https://x.test/a.css">'), 1, 'cannot read'],
     ['a sibling combinator after the root', css('.theme-demo ~ * { x: y }'), 1],
     ['an adjacent sibling of the root', css('.theme-demo + div { x: y }'), 1],
     ['a nested rule that styles outside the root', css('.theme-demo { body:has(&) { x: y } }'), 1],
@@ -121,6 +134,7 @@ describe('liquid/css-scoped and liquid/no-core-flow-styles: CSS wherever it is w
   ], [
     ['a <style> element scoped to the theme', card('<style>.theme-demo .a { color: {{ c }} } {% if x %}.theme-demo .b { x: y }{% endif %}</style>')],
     ['a linked asset that is scoped', { ...card('<link rel="stylesheet" href="{{ \'more.css\' | asset_url }}">'), 'assets/more.css': '.theme-demo a { x: y }' }],
+    ['a link that is not a stylesheet', card('<link rel="icon" href="https://x.test/i.png"><link rel="preconnect" href="https://x.test">')],
     ['@scope under the theme root', css('@scope (.theme-demo) { p { x: y } .q { x: y } }')],
     ['a nested rule through & and descendants', css('.theme-demo { & > a { x: y } .b & { x: y } > i { x: y } }')],
     ['a descendant sibling combinator inside the root', css('.theme-demo .a ~ .b, .theme-demo .a + .b { x: y }')],

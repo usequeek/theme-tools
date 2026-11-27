@@ -107,7 +107,8 @@ export interface CheckEnv {
   submission: boolean;
   /**
    * True only when Queek's own pipeline is checking its own theme. The rules that hold outside themes to a stricter
-   * contract (`liquid/js-boundary`'s interim script ban) read this and nothing a theme says about itself. Default false.
+   * contract (`liquid/js-boundary`'s interim script ban) read this and nothing a theme says about itself. Default
+   * false. `checkTheme` reads it from its own options before any theme code runs, so it is not on `context.env`.
    */
   firstParty?: boolean;
 }

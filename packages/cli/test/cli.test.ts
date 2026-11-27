@@ -352,3 +352,46 @@ describe('queek', () => {
     }
   });
 });
+
+describe('queek theme check on a theme with a Liquid build', () => {
+  /** The starter plus the smallest Liquid files that give the liquid rules something to read: a layout, a script and the repo entry. */
+  function liquidProject(): string {
+    const dir = stageTheme();
+    const theme = join(dir, 'theme');
+    cpSync(resolve(import.meta.dirname, '../../theme-check/test/fixtures/liquid-theme/layout'), join(theme, 'layout'), { recursive: true });
+    cpSync(resolve(import.meta.dirname, '../../theme-check/test/fixtures/liquid-theme/assets/theme.js'), join(theme, 'assets/theme.js'));
+    writeFileSync(join(theme, 'liquid.ts'), "import { liquidTheme } from '@/lib/storefront/liquid/theme-module';\nexport default liquidTheme;\n");
+    return dir;
+  }
+  const rulesOf = (stdout: string, prefix: string): Array<{ rule: string; file: string | null }> =>
+    (JSON.parse(stdout) as { findings: Array<{ rule: string; file: string | null }> }).findings.filter((finding) => finding.rule.startsWith(prefix));
+
+  it('bans browser scripts by default, and the --first-party flag lifts the ban', () => {
+    const dir = liquidProject();
+    try {
+      const outside = runAt(dir, 'theme', 'check', '--format', 'json');
+      expect(rulesOf(outside.stdout, 'liquid/js-boundary')).toHaveLength(1);
+      const first = runAt(dir, 'theme', 'check', '--format', 'json', '--first-party');
+      expect(rulesOf(first.stdout, 'liquid/js-boundary')).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it('lets liquid.ts import its adapter, and nothing else from the app', () => {
+    const dir = liquidProject();
+    try {
+      const clean = runAt(dir, 'theme', 'check', '--format', 'json');
+      expect(rulesOf(clean.stdout, 'theme/core-boundary').filter((finding) => finding.file?.endsWith('liquid.ts'))).toEqual([]);
+      writeFileSync(join(dir, 'theme/liquid.ts'), "import { liquidTheme } from '@/lib/storefront/liquid/theme-module';\nimport x from '@/lib/other';\nexport default [liquidTheme, x];\n");
+      const other = runAt(dir, 'theme', 'check', '--format', 'json');
+      expect(rulesOf(other.stdout, 'theme/core-boundary').filter((finding) => finding.file?.endsWith('liquid.ts'))).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it('lists --first-party in the help', () => {
+    expect(run('theme', 'check', '--help').stdout).toContain('--first-party');
+  });
+});

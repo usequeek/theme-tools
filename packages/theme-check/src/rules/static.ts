@@ -371,6 +371,9 @@ export function moduleSpecifiers(source: string): string[] {
   return found;
 }
 
+/** What a repo Liquid theme's `liquid.ts` imports to register itself with the storefront. */
+const LIQUID_ENTRY_IMPORT = '@/lib/storefront/liquid/theme-module';
+
 export const sdkBoundaryRule: Rule = {
   id: 'theme/core-boundary',
   summary: 'No SDK or framework imports, no app-code imports or escapes, no direct API calls, no store mutations',
@@ -408,6 +411,11 @@ export const sdkBoundaryRule: Rule = {
       // `npm create @usequeek/theme`.
       const root = resolve(context.dir);
       for (const spec of moduleSpecifiers(source)) {
+        if (spec === LIQUID_ENTRY_IMPORT && where === 'liquid.ts') {
+          // The one app import a Queek-made Liquid theme makes: its repo entry wraps itself in the Liquid adapter.
+          // Exact file, exact import; any other app import is still rejected.
+          continue;
+        }
         if (spec.startsWith('@/')) {
           findings.push(finding(context, 'theme/core-boundary', 'reject', {
             where,

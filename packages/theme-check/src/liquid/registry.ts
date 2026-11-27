@@ -4,6 +4,14 @@
  * tag or filter outside these lists fails the page at render time. Keep this file the one place the lists live.
  */
 
+/**
+ * A lookup table with no prototype. Theme-controlled names (`constructor`, `__proto__`, `toString`) are looked up in
+ * these, and must find nothing rather than something inherited from `Object.prototype`.
+ */
+export function table<T>(entries: Record<string, T>): Readonly<Record<string, T>> {
+  return Object.freeze(Object.assign(Object.create(null) as Record<string, T>, entries));
+}
+
 /** Tags the renderer parses (block tags by their opening name; `end…` closers and `else`/`elsif`/`when` branches belong to them). */
 export const TAGS: ReadonlySet<string> = new Set([
   'assign', 'capture', 'case', 'comment', 'cycle', 'decrement', 'doc', 'echo', 'for', 'if', 'ifchanged', 'increment',
@@ -12,7 +20,7 @@ export const TAGS: ReadonlySet<string> = new Set([
 ]);
 
 /** Why a tag a theme author may know from elsewhere is not available here. */
-export const UNSUPPORTED_TAG_REASONS: Readonly<Record<string, string>> = {
+export const UNSUPPORTED_TAG_REASONS = table<string>({
   include: 'Use `{% render \'snippet\' %}`: `include` shares the caller\'s variables and is switched off, so every snippet takes its inputs as arguments.',
   section: 'A theme does not place sections: Queek composes pages from the merchant\'s content blocks, and a theme only ships one file per section variant under `sections/`.',
   sections: 'A theme does not place section groups: the header and footer sections are rendered by Queek, not included from the layout.',
@@ -23,7 +31,7 @@ export const UNSUPPORTED_TAG_REASONS: Readonly<Record<string, string>> = {
   style: 'Write the CSS in a file under `assets/` (scoped to `.theme-<slug>`); there is no `style` tag.',
   stylesheet: 'Write the CSS in a file under `assets/` (scoped to `.theme-<slug>`); there is no `stylesheet` tag.',
   javascript: 'Put the script in `assets/theme.js`; Queek loads it in the browser. There is no `javascript` tag and no inline script.',
-};
+});
 
 /** Liquid 5.14's standard filters. */
 const STANDARD_FILTERS = [
@@ -44,7 +52,7 @@ const QUEEK_FILTERS = [
 export const FILTERS: ReadonlySet<string> = new Set([...STANDARD_FILTERS, ...QUEEK_FILTERS]);
 
 /** Filters from other Liquid platforms that themes carry over, and what to use here. */
-export const UNSUPPORTED_FILTER_REASONS: Readonly<Record<string, string>> = {
+export const UNSUPPORTED_FILTER_REASONS = table<string>({
   img_url: 'Use `image_url` for the address or `image_tag` for the whole `<img>`.',
   img_tag: 'Use `image_tag`.',
   asset_img_url: 'Use `asset_url` for a file in `assets/`.',
@@ -54,7 +62,7 @@ export const UNSUPPORTED_FILTER_REASONS: Readonly<Record<string, string>> = {
   file_url: 'Use `asset_url` for a file in `assets/`.',
   pluralize: 'Use the plural forms of a locale key: `{{ \'cart.items\' | t: count: n }}`.',
   within: 'There is no `within` filter.',
-};
+});
 
 /** Prefixes of whole families the renderer does not have. */
 export const UNSUPPORTED_FILTER_PREFIXES = ['color_', 'font_', 'payment_', 'customer_'];
@@ -75,10 +83,10 @@ export const FRAMEWORK_SECTION_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /** Variants Queek renders itself inside a scope the theme otherwise owns (declared in `core_variants`, never as a file). */
-export const CORE_VARIANTS: Readonly<Record<string, readonly string[]>> = {
+export const CORE_VARIANTS = table<readonly string[]>({
   content: ['default'],
   subscribe: ['inline', 'floating', 'modal'],
-};
+});
 
 /** Page templates a theme may ship, as `templates/<name>.liquid`. */
 export const TEMPLATES: ReadonlySet<string> = new Set([
@@ -105,7 +113,7 @@ export interface IslandSpec {
 }
 
 /** The arguments each island's server-side resolver reads (`createIslandResolver`); keep in step with it. */
-export const ISLANDS: Readonly<Record<string, IslandSpec>> = {
+export const ISLANDS = table<IslandSpec>({
   'powered-by': { args: [] },
   'variant-picker': { args: ['product'], required: ['product'] },
   'add-to-cart': { args: ['product', 'quantity'], required: ['product'] },
@@ -118,9 +126,9 @@ export const ISLANDS: Readonly<Record<string, IslandSpec>> = {
   'subscribe-form': { args: ['heading', 'tagline', 'cta', 'layout'] },
   'page-blocks': { args: [] },
   'post-meta': { args: ['class_name'] },
-  'post-categories': { args: ['item_class'] },
-  'blog-share': { args: [] },
-  'blog-related': { args: [] },
+  'post-categories': { args: ['class_name', 'item_class'] },
+  'blog-share': { args: ['class_name'] },
+  'blog-related': { args: ['heading', 'class_name'] },
   'blog-category-filter': { args: ['variant', 'class_name'] },
   'blog-pagination': { args: ['class_name'] },
   quantity: { args: ['product'], required: ['product'], planned: true },
@@ -130,7 +138,7 @@ export const ISLANDS: Readonly<Record<string, IslandSpec>> = {
   'collection-metafields': { args: [], planned: true },
   'post-metafields': { args: [], planned: true },
   'password-form': { args: [], planned: true },
-};
+});
 export const ISLAND_NAME = /^[a-z][a-z0-9-]{0,63}$/;
 export const ISLAND_ARG = /^[a-z_][a-z0-9_]{0,63}$/;
 
@@ -146,7 +154,7 @@ export const FIELD_TYPES: ReadonlySet<string> = new Set([
   'string', 'text', 'markdown', 'image', 'video', 'url', 'int', 'number', 'boolean', 'color', 'string[]', 'image[]', 'object', 'object[]', 'enum',
 ]);
 /** Accepted with a warning: the editor reads them, the kit's type list does not name them. */
-export const FIELD_TYPE_ALIASES: Readonly<Record<string, string>> = { bool: 'boolean', menu: 'object' };
+export const FIELD_TYPE_ALIASES = table<string>({ bool: 'boolean', menu: 'object' });
 export const EDITABLE_PATHS: ReadonlySet<string> = new Set([
   'color.primary', 'color.accent', 'type', 'space.density', 'shape.radius', 'shape.border_weight', 'elevation', 'motion',
   'image.radius', 'image.fit', 'image.filter',

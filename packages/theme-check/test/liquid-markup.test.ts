@@ -149,8 +149,9 @@ describe('liquid/island-known', () => {
   it('flags a missing required argument, and warns about a dropped or planned one', async () => {
     expect(found(await check({ 'snippets/card.liquid': "{% island 'product-metafields' %}" }, rule))).toEqual(['the `product-metafields` island needs `product:`; without it nothing is drawn']);
     expect(warnings(await check({ 'snippets/card.liquid': "{% island 'powered-by', color: 'red' %}" }, rule))).toHaveLength(1);
-    // The resolver reads these only where it is told to: blog-related and blog-share take nothing, post-categories only item_class.
-    expect(warnings(await check({ 'snippets/card.liquid': "{% island 'blog-related', heading: 'x', class_name: 'y' %}{% island 'blog-share', class_name: 'y' %}{% island 'post-categories', class_name: 'y' %}" }, rule))).toHaveLength(4);
+    // The blog islands read class_name, and blog-related reads heading; the others take nothing more.
+    expect(await check({ 'snippets/card.liquid': "{% island 'blog-related', heading: 'x', class_name: 'y' %}{% island 'blog-share', class_name: 'y' %}{% island 'post-categories', class_name: 'y', item_class: 'z' %}" }, rule)).toEqual([]);
+    expect(warnings(await check({ 'snippets/card.liquid': "{% island 'blog-share', heading: 'y' %}{% island 'blog-pagination', item_class: 'z' %}" }, rule))).toHaveLength(2);
     expect(warnings(await check({ 'snippets/card.liquid': "{% island 'quantity', product: product.p_id %}" }, rule))).toHaveLength(1);
   });
 });
