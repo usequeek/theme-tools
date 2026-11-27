@@ -33,9 +33,12 @@ export function theme(overrides: Record<string, string | null> = {}): string {
   return dir;
 }
 
-/** The findings of one rule (or every `liquid/*` rule) on the fixture theme with the overrides applied. */
-export async function check(overrides: Record<string, string | null> = {}, rule?: string): Promise<Finding[]> {
-  const { findings } = await checkTheme(theme(overrides), { only: rule ? [rule] : LIQUID_IDS });
+/** What Queek's own pipeline passes for its own themes; every other check is an outside theme's. */
+export const FIRST_PARTY = { firstParty: true } as const;
+
+/** The findings of one rule (or every `liquid/*` rule) on the fixture theme with the overrides applied (first-party unless `env` says otherwise). */
+export async function check(overrides: Record<string, string | null> = {}, rule?: string, env: { firstParty?: boolean } = FIRST_PARTY): Promise<Finding[]> {
+  const { findings } = await checkTheme(theme(overrides), { only: rule ? [rule] : LIQUID_IDS, env });
   return findings;
 }
 

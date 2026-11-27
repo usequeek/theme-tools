@@ -4,12 +4,12 @@ import selectorParser from 'postcss-selector-parser';
 import * as ts from 'typescript';
 import type { Finding, Rule } from '../types.js';
 import {
-  CORE_FLOW_CLASS, FLOW_PATH, OUTSIDE_THEME_SCRIPTS_ALLOWED, SENSITIVE_API, SERVER_ONLY_MODULES, TOKEN_KEY, WARN_CSS_GZIP_BYTES,
+  CORE_FLOW_CLASSES, FLOW_PATH, OUTSIDE_THEME_SCRIPTS_ALLOWED, SENSITIVE_API, SERVER_ONLY_MODULES, TOKEN_KEY, WARN_CSS_GZIP_BYTES,
   WARN_JS_GZIP_BYTES,
 } from '../liquid/registry.js';
 import {
-  at, attributeName, attributeText, attributesOf, closure, elementName, isElement, isFirstParty, leadingText, liquidTheme,
-  walkFile, type AssetFile,
+  at, attributeName, attributeText, attributesOf, closure, elementName, isElement, leadingText, lineOf, liquidTheme,
+  walkFile, type AssetFile, type LiquidTheme,
 } from '../liquid/source.js';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -21,44 +21,95 @@ const TRANSPARENT_PSEUDOS = new Set([':where', ':is', ':matches', ':-webkit-any'
 interface CssParent {
   type: string;
   name?: string;
+  params?: string;
+  selectors?: string[];
   parent?: CssParent;
 }
 
-function ownedByAtRule(rule: CssRule): boolean {
+const insideKeyframes = (rule: CssRule): boolean => {
   for (let parent = rule.parent as CssParent | undefined; parent; parent = parent.parent) {
     if (parent.type === 'atrule' && NO_SELECTOR_AT_RULES.test(parent.name ?? '')) return true;
   }
   return false;
+};
+
+/**
+ * The selectors a rule really has: a nested rule is read as the browser reads it (`.a { .b {} }` is `:is(.a) .b`,
+ * `body:has(&)` is `body:has(:is(.a))`), and a rule inside `@scope (.a)` is under `.a`.
+ */
+function resolvedSelectors(rule: CssRule): string[] {
+  const own = rule.selectors;
+  let parent = rule.parent as CssParent | undefined;
+  while (parent && parent.type === 'atrule' && (parent.name ?? '').toLowerCase() !== 'scope') parent = parent.parent;
+  if (!parent || parent.type === 'root' || parent.type === 'document') return own;
+  if (parent.type === 'atrule') {
+    const root = /^\s*\(([^)]*)\)/.exec(parent.params ?? '')?.[1];
+    return root ? own.map((selector) => `:is(${root}) ${selector.replace(/:scope/g, `:is(${root})`)}`) : own;
+  }
+  const parents = resolvedSelectors(parent as unknown as CssRule);
+  return own.flatMap((child) => parents.map((outer) => (child.includes('&') ? child.replace(/&/g, `:is(${outer})`) : `:is(${outer}) ${child}`)));
 }
 
-/** True when the selector can only match inside `.theme-<slug>`: the class is in the chain, or in every branch of an `:is()`/`:where()`. */
+/** True when the selector can only match inside `.theme-<slug>`: the class (or an `:is()`/`:where()` of it) is in the chain, and nothing after it reaches a sibling of the root. */
 function scoped(selector: selectorParser.Selector, className: string): boolean {
-  return selector.nodes.some((node) => {
-    if (node.type === 'class') return node.value === className;
-    if (node.type === 'pseudo' && TRANSPARENT_PSEUDOS.has(node.value.toLowerCase())) return node.nodes.length > 0 && node.nodes.every((inner) => scoped(inner, className));
-    return false;
+  let found = false;
+  let inScopeCompound = false;
+  for (const node of selector.nodes) {
+    if (node.type === 'combinator') {
+      if (inScopeCompound && ['+', '~'].includes(node.value.trim())) return false;
+      inScopeCompound = false;
+      continue;
+    }
+    if ((node.type === 'class' && node.value === className)
+      || (node.type === 'pseudo' && TRANSPARENT_PSEUDOS.has(node.value.toLowerCase()) && node.nodes.length > 0 && node.nodes.every((inner) => scoped(inner, className)))) {
+      found = true;
+      inScopeCompound = true;
+    }
+  }
+  return found;
+}
+
+/** True when the selector can match markup Queek draws on the checkout, sign-in or account flows (an escaped class name, or a class attribute pattern). */
+function namesCoreFlow(selector: selectorParser.Selector): boolean {
+  let hit = false;
+  selector.walk((node) => {
+    if (node.type === 'class' && CORE_FLOW_CLASSES.some((name) => node.value.toLowerCase().startsWith(name))) hit = true;
+    if (node.type === 'attribute' && node.attribute.trim().toLowerCase() === 'class' && node.value !== undefined) {
+      const value = node.value.replace(/^['"]|['"]$/g, '').toLowerCase();
+      if (value.length >= 4 && node.operator !== '$=' && CORE_FLOW_CLASSES.some((name) => name.includes(value) || value.includes(name))) hit = true;
+    }
   });
+  return hit;
+}
+
+/** A stylesheet, or the text of a `<style>` element, as the CSS rules read it. */
+interface CssSource {
+  path: string;
+  source: string;
+  /** Lines before the CSS starts in its file (a `<style>` element sits somewhere in a Liquid file). */
+  lineOffset: number;
 }
 
 interface ParsedCss {
-  file: AssetFile;
-  rules: Array<{ selector: string; line: number; nested: boolean }>;
+  file: CssSource;
+  rules: Array<{ selectors: string[]; line: number }>;
+  imports: number[];
   physical: number[];
   error: string | null;
 }
 
-const PHYSICAL = /^(?:margin|padding|border)-(?:left|right)(?:-[a-z]+)?$|^(?:left|right)$|^(?:border-(?:top|bottom)-(?:left|right)-radius)$|^overflow-(?:x)$/;
+const PHYSICAL = /^(?:margin|padding|border)-(?:left|right)(?:-[a-z]+)?$|^(?:left|right)$|^(?:border-(?:top|bottom)-(?:left|right)-radius)$/;
 
-function parseCss(file: AssetFile): ParsedCss {
-  const parsed: ParsedCss = { file, rules: [], physical: [], error: null };
+function parseCss(file: CssSource): ParsedCss {
+  const parsed: ParsedCss = { file, rules: [], imports: [], physical: [], error: null };
+  const line = (node: { source?: { start?: { line: number } } }): number => (node.source?.start?.line ?? 1) + file.lineOffset;
   try {
     postcss.parse(file.source, { from: file.path }).walk((node) => {
-      if (node.type === 'rule' && !ownedByAtRule(node as CssRule)) {
-        parsed.rules.push({ selector: (node as CssRule).selector, line: node.source?.start?.line ?? 1, nested: node.parent?.type === 'rule' });
-      }
+      if (node.type === 'atrule' && node.name.toLowerCase() === 'import') parsed.imports.push(line(node));
+      if (node.type === 'rule' && !insideKeyframes(node)) parsed.rules.push({ selectors: resolvedSelectors(node), line: line(node) });
       if (node.type === 'decl') {
         const { prop, value } = node;
-        if ((PHYSICAL.test(prop) && prop !== 'overflow-x') || (/^(?:text-align|float|clear)$/.test(prop) && /^(?:left|right)$/.test(value.trim()))) parsed.physical.push(node.source?.start?.line ?? 1);
+        if (PHYSICAL.test(prop) || (/^(?:text-align|float|clear)$/.test(prop) && /^(?:left|right)$/.test(value.trim()))) parsed.physical.push(line(node));
       }
     });
   } catch (error) {
@@ -67,42 +118,75 @@ function parseCss(file: AssetFile): ParsedCss {
   return parsed;
 }
 
+/** Liquid inside a `<style>` element is blanked (same length, same lines) so the CSS parser sees plain CSS: a value for an output, nothing for a tag. */
+const blankLiquid = (text: string): string => text.replace(/{{[\s\S]*?}}|{%[\s\S]*?%}/g, (liquid) => liquid.replace(/[^\n]/g, liquid.startsWith('{{') ? '_' : ' '));
+
+function cssSources(theme: LiquidTheme): CssSource[] {
+  const sources: CssSource[] = theme.css.map((css) => ({ path: css.path, source: css.source, lineOffset: 0 }));
+  for (const file of theme.files) {
+    walkFile(file, (node) => {
+      if (node.type === 'HtmlRawNode' && String(node.name).toLowerCase() === 'style' && typeof node.body?.value === 'string') {
+        sources.push({ path: file.path, source: blankLiquid(node.body.value), lineOffset: lineOf(file.source, node.blockStartPosition?.end ?? 0) - 1 });
+      }
+    });
+  }
+  return sources;
+}
+
 const cssCache = new WeakMap<object, ParsedCss[]>();
-function cssOf(theme: ReturnType<typeof liquidTheme>): ParsedCss[] {
+function cssOf(theme: LiquidTheme): ParsedCss[] {
   let parsed = cssCache.get(theme);
   if (!parsed) {
-    parsed = theme.css.map(parseCss);
+    parsed = theme.files.length > 0 ? cssSources(theme).map(parseCss) : [];
     cssCache.set(theme, parsed);
   }
   return parsed;
 }
 
+const parseSelector = (text: string): selectorParser.Selector[] | null => {
+  try {
+    return selectorParser().astSync(text).nodes;
+  } catch {
+    return null;
+  }
+};
+
+const shown = (selector: string): string => selector.trim().replace(/\s+/g, ' ').slice(0, 80);
+
 export const cssScopedRule: Rule = {
   id: 'liquid/css-scoped',
-  summary: 'every selector in the theme\'s CSS sits under .theme-<slug>, so it cannot style checkout, sign-in or account pages',
+  summary: 'every selector in the theme\'s CSS (files, <style> elements, linked stylesheets) sits under .theme-<slug>, so it cannot style checkout, sign-in or account pages',
   kind: 'static',
   run(context) {
     const theme = liquidTheme(context);
     const className = `theme-${theme.slug}`;
     const findings: Finding[] = [];
+    for (const link of theme.unreadableStylesheets) {
+      findings.push(at(context, 'liquid/css-scoped', 'reject', link.file, link.line, `a stylesheet is loaded from ${link.href === 'no href' ? 'no address' : `\`${link.href.slice(0, 60)}\``}, which the checker cannot read, so its selectors are unchecked`,
+        'Put the CSS in a file under `assets/` and load it with `<link rel="stylesheet" href="{{ \'file.css\' | asset_url }}">`.'));
+    }
     for (const css of cssOf(theme)) {
+      const where = css.file.path;
       if (css.error) {
-        findings.push(at(context, 'liquid/css-scoped', 'reject', css.file.path, null, `the stylesheet does not parse: ${css.error}`, 'Fix the CSS syntax.'));
+        findings.push(at(context, 'liquid/css-scoped', 'reject', where, null, `the stylesheet does not parse: ${css.error}`, 'Fix the CSS syntax.'));
         continue;
       }
+      for (const line of css.imports) {
+        findings.push(at(context, 'liquid/css-scoped', 'reject', where, line, '`@import` loads CSS the checker cannot see, so its selectors are unchecked', 'Put those rules in this file, or list the file as its own stylesheet.'));
+      }
       for (const rule of css.rules) {
-        if (rule.nested) continue;
-        let selectors: selectorParser.Selector[];
-        try {
-          selectors = selectorParser().astSync(rule.selector).nodes;
-        } catch {
-          findings.push(at(context, 'liquid/css-scoped', 'reject', css.file.path, rule.line, `the selector \`${rule.selector.replace(/\s+/g, ' ').slice(0, 80)}\` does not parse`, 'Fix the selector.'));
-          continue;
-        }
-        const loose = selectors.find((selector) => !scoped(selector, className));
-        if (loose) {
-          findings.push(at(context, 'liquid/css-scoped', 'reject', css.file.path, rule.line, `\`${String(loose).trim().replace(/\s+/g, ' ').slice(0, 80)}\` is not under \`.${className}\`, so it styles every page, checkout and sign-in included`,
-            `Start the selector with \`.${className}\` (or \`:where(.${className})\`).`));
+        for (const text of rule.selectors) {
+          const selectors = parseSelector(text);
+          if (!selectors) {
+            findings.push(at(context, 'liquid/css-scoped', 'reject', where, rule.line, `the selector \`${shown(text)}\` does not parse`, 'Fix the selector.'));
+            continue;
+          }
+          const loose = selectors.find((selector) => !scoped(selector, className));
+          if (loose) {
+            findings.push(at(context, 'liquid/css-scoped', 'reject', where, rule.line, `\`${shown(String(loose))}\` is not under \`.${className}\`, so it styles outside the theme: every page, checkout and sign-in included`,
+              `Start the selector with \`.${className}\` (or \`:where(.${className})\`); a sibling combinator (\`~\`, \`+\`) after it reaches outside the theme's root.`));
+            break;
+          }
         }
       }
     }
@@ -112,15 +196,18 @@ export const cssScopedRule: Rule = {
 
 export const noCoreFlowStylesRule: Rule = {
   id: 'liquid/no-core-flow-styles',
-  summary: 'no selector for the checkout, sign-in or account markup Queek draws itself',
+  summary: 'no selector for the checkout, sign-in or account markup Queek draws itself (escaped names and class patterns included)',
   kind: 'static',
   run(context) {
     const findings: Finding[] = [];
     for (const css of cssOf(liquidTheme(context))) {
       for (const rule of css.rules) {
-        if (CORE_FLOW_CLASS.test(rule.selector)) {
-          findings.push(at(context, 'liquid/no-core-flow-styles', 'reject', css.file.path, rule.line, `\`${rule.selector.replace(/\s+/g, ' ').slice(0, 80)}\` styles markup Queek owns on the checkout, sign-in and account flows`,
-            'Remove the rule. Those pages take the store\'s brand colours and fonts from Queek; a theme does not restyle them.'));
+        for (const text of rule.selectors) {
+          if (parseSelector(text)?.some(namesCoreFlow)) {
+            findings.push(at(context, 'liquid/no-core-flow-styles', 'reject', css.file.path, rule.line, `\`${shown(text)}\` styles markup Queek owns on the checkout, sign-in and account flows`,
+              'Remove the rule. Those pages take the store\'s brand colours and fonts from Queek; a theme does not restyle them.'));
+            break;
+          }
         }
       }
     }
@@ -181,7 +268,8 @@ interface ScriptFacts {
 }
 
 function scriptOf(file: AssetFile): ScriptFacts {
-  const source = ts.createSourceFile(file.path, file.source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const kind = /\.[cm]?tsx$/i.test(file.path) ? ts.ScriptKind.TSX : /\.[cm]?ts$/i.test(file.path) ? ts.ScriptKind.TS : /\.jsx$/i.test(file.path) ? ts.ScriptKind.JSX : ts.ScriptKind.JS;
+  const source = ts.createSourceFile(file.path, file.source, ts.ScriptTarget.Latest, true, kind);
   return { file, source, line: (node) => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1 };
 }
 
@@ -229,9 +317,9 @@ export const jsBoundaryRule: Rule = {
       findings.push(at(context, 'liquid/js-boundary', severity, script.file.path, script.line(node), found, fix));
     };
 
-    if (!isFirstParty(theme) && !OUTSIDE_THEME_SCRIPTS_ALLOWED) {
+    if (!theme.firstParty && !OUTSIDE_THEME_SCRIPTS_ALLOWED) {
       for (const script of theme.scripts) {
-        findings.push(at(context, 'liquid/js-boundary', 'reject', script.path, null, 'a theme by another author ships no browser script yet: scripts open to outside themes once Queek serves them from their own host, under a strict policy',
+        findings.push(at(context, 'liquid/js-boundary', 'reject', script.path, null, 'a theme Queek has not marked first-party ships no browser script yet: scripts open to outside themes once Queek serves them from their own host, under a strict policy',
           'Build the behaviour from `data-queek-action` bindings and CSS for now, and remove the file.'));
       }
     }
@@ -243,7 +331,9 @@ export const jsBoundaryRule: Rule = {
           report(script, node, 'reject', '`document.cookie` is read or written; cookies hold the shopper\'s session', 'Remove it. A theme stores nothing about the shopper; use `Queek.cart` for the cart.');
         }
         const text = stringValue(node);
-        if (text !== null && ts.isStringLiteralLike(node)) {
+        // A literal that is the address of a request is reported once, by the request check below.
+        const isRequestAddress = node.parent !== undefined && requestedUrl(node.parent, script.source) === text;
+        if (text !== null && ts.isStringLiteralLike(node) && !isRequestAddress) {
           if (/queek_client_/i.test(text)) report(script, node, 'reject', `\`${text}\` is the key the shopper's sign-in token is stored under`, 'A theme never reads or writes sign-in tokens.');
           else if (SENSITIVE_API.test(text)) report(script, node, 'reject', `\`${text}\` is a checkout, sign-in or account API path, which themes may not call`, 'Link to the page instead (`/account`), or use `Queek.cart` for the cart.');
         }

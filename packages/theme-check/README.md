@@ -63,7 +63,7 @@ dictionary when readable.
 
 A theme written in Liquid (`layout/`, `sections/`, `snippets/`, `templates/`, `assets/`, `config/settings_schema.json`) is checked by the `liquid/*` rules. They run on every `checkTheme()` and are silent on a theme with no Liquid files, so a React theme sees no difference. A rule marked *error* blocks submission; *warning* is advice a project can turn off or promote in `.queek-theme.yml`.
 
-Liquid files are read with an MIT-licensed Liquid and HTML parser, in strict mode, so an error is reported at the line the renderer would fail on. Each finding names the file and line, says what is wrong and how to fix it, and links back to its heading here.
+`checkTheme(dir, { env: { firstParty: true } })` marks a theme as one of Queek's own; only Queek's pipeline passes it (a theme's own `author` is never read), and it only lifts the interim script ban of `liquid/js-boundary`. Liquid files are read with an MIT-licensed Liquid and HTML parser, in strict mode, so an error is reported at the line the renderer would fail on. Each finding names the file and line, says what is wrong and how to fix it, and links back to its heading here.
 
 | Rule | Level | What it checks |
 |---|---|---|
@@ -104,7 +104,7 @@ The renderer is Liquid 5.14 in strict mode with `include` removed, plus the `sch
 
 ### `liquid/syntax-error`
 
-The renderer parses in strict mode and fails the whole section on a syntax error. The rule reports files that do not parse (an unclosed `{% if %}`, an element closed in the wrong place) and tags whose arguments the parser cannot read: a filter inside `{% render %}` arguments (assign the filtered value first), or a condition that chains `and`/`or` with `contains` and a comparison (nest the `if` tags).
+The renderer parses in strict mode and fails the whole section on a syntax error. The rule reports files that do not parse (an unclosed `{% if %}`, an element closed in the wrong place), `{{ }}` outputs that are not an expression (`{{ a b }}`, `{{ x | | upcase }}`), and tags whose arguments the parser cannot read: a filter inside `{% render %}` arguments (assign the filtered value first), or a condition that chains `and`/`or` with `contains` and a comparison (nest the `if` tags).
 
 ### `liquid/unsupported-tag-filter`
 
@@ -142,11 +142,11 @@ Queek draws these block types on every theme: `divider`, `embed`, `video`, `tabl
 
 ### `liquid/json-in-attribute`
 
-`{{ x | json }}` prints JSON, whose own `"` ends a double-quoted attribute. It is allowed inside `<script>` (for example `<script type="application/json">`), inside a single-quoted attribute, or when the last filter is `escape`: `data-x="{{ x | json | escape }}"`. Anywhere else it is an error. The rule follows a variable assigned from `| json`, or captured around JSON output, to where it is printed.
+`{{ x | json }}` prints JSON, whose own `"` ends a double-quoted attribute. It is allowed inside `<script>` (for example `<script type="application/json">`), inside a single-quoted attribute, or when the last filter is `escape`: `data-x="{{ x | json | escape }}"`. Anywhere else it is an error. The rule follows a variable assigned from `| json` (through trimming and joining filters), or captured around JSON output, to where it is printed, and reads `{% echo %}` like `{{ }}`. In an unquoted attribute JSON is always an error, escaped or not, because its first space ends the value.
 
 ### `liquid/no-inline-script`
 
-Pages are served under a strict script policy. A theme's markup has no `<script>` other than `type="application/json"`, no `on*` event attributes, no `srcdoc`, and no `javascript:` URLs. Behaviour goes in `assets/theme.js`; data for it goes in `<script type="application/json" data-queek-json>`.
+Pages are served under a strict script policy. A theme's markup has no `<script>` other than `type="application/json"` (the type written on the tag itself), no `on*` event attributes, no `srcdoc`, and no `javascript:` URLs (entities, Liquid and a printed literal that spell the scheme are read as it). Element and attribute names are written out, never built with Liquid or Liquid output written between attributes, since that hides handlers from the check. `<base>`, `<meta http-equiv>`, an `<animate>` or `<set>` of `href`, a `style` attribute with a script URL or `expression()`, and an `<object>` or `<embed>` loading a `data:` document are errors too. The contents of `{% raw %}` blocks and inline `<svg>` (any case) are read as markup. Behaviour goes in `assets/theme.js`; data for it goes in `<script type="application/json" data-queek-json>`.
 
 ### `liquid/no-raw-text-in-foreign`
 
@@ -154,11 +154,11 @@ Browsers read `<style>`, `<script>`, `<title>`, `<textarea>`, `<xmp>`, `<iframe>
 
 ### `liquid/reserved-attribute`
 
-`data-qk-*` attributes belong to Queek's own markup (section wrappers, the engine marker, pending state, the paths of islands). A theme's copy is removed from its output. Use another prefix, or a `data-queek-*` binding such as `data-queek-action`.
+`data-qk-*` attributes belong to Queek's own markup (section wrappers, the engine marker, pending state, the paths of islands). A theme's copy is removed from its output, and a `data-` name built with Liquid is an error because it hides the reserved names. Use another prefix, or a `data-queek-*` binding such as `data-queek-action`.
 
 ### `liquid/island-known`
 
-`{% island 'name', key: value %}` places a Queek component. The name is a quoted string naming one of: `powered-by`, `variant-picker`, `add-to-cart`, `product-metafields`, `product-data`, `app-blocks`, `language-switcher`, `market-switcher`, `follow-card`, `subscribe-form`, `page-blocks`, `post-meta`, `post-categories`, `blog-share`, `blog-related`, `blog-category-filter`, `blog-pagination`. Arguments are strings, numbers, booleans or variables holding them, never filters or lists. The product islands need `product: product.p_id`, and `app-blocks` needs `target: 'product'`. An argument an island does not read is dropped, which is reported as a warning, as is an island the runtime documents but does not render yet (`quantity`, `product-addons`, `line-text`, `variant-metafields`, `collection-metafields`, `post-metafields`, `password-form`).
+`{% island 'name', key: value %}` places a Queek component. The name is a quoted string naming one of: `powered-by`, `variant-picker`, `add-to-cart`, `product-metafields`, `product-data`, `app-blocks`, `language-switcher`, `market-switcher`, `follow-card`, `subscribe-form`, `page-blocks`, `post-meta` (`class_name`), `post-categories` (`item_class`), `blog-share`, `blog-related`, `blog-category-filter` (`variant`, `class_name`), `blog-pagination` (`class_name`). The name cannot come from a variable, because the server resolves it before the page renders. Arguments are strings, numbers, booleans or variables holding them, never filters or lists. The product islands need `product: product.p_id`, and `app-blocks` needs `target: 'product'`. An argument an island does not read is dropped, which is reported as a warning, as is an island the runtime documents but does not render yet (`quantity`, `product-addons`, `line-text`, `variant-metafields`, `collection-metafields`, `post-metafields`, `password-form`).
 
 ### `liquid/island-placement`
 
@@ -166,7 +166,7 @@ The HTML parser moves block content out of `p`, `a`, `button`, `label`, headings
 
 ### `liquid/announcement-class`
 
-The merchant editor finds the announcement bar by a class containing `announcement`. A file that draws `header.announcement` (or carries `data-queek-announcement`) needs an element with such a class, in the file or in a snippet it renders.
+The merchant editor finds the announcement bar by a class containing `announcement`. A file that draws `header.announcement` (or carries `data-queek-announcement`) needs an element with such a class in the file, in a snippet it renders, or on the section or snippet that renders it.
 
 ### `liquid/product-marker`
 
@@ -174,15 +174,15 @@ Queek counts the products a `products--*` section draws by counting `data-queek-
 
 ### `liquid/css-scoped`
 
-Theme CSS loads on every page, checkout and sign-in included. Every selector must therefore sit under `.theme-<slug>`, directly or inside `:where()` / `:is()`, so it cannot match outside the theme. The CSS read is what the repo entry `liquid.ts` imports, or else every file under `assets/`. Keyframes, font faces and nested rules are not selectors of their own.
+Theme CSS loads on every page, checkout and sign-in included. Every selector must therefore sit under `.theme-<slug>`, directly or inside `:where()` / `:is()`, so it cannot match outside the theme. The CSS read is what the repo entry `liquid.ts` imports (or else every file under `assets/`), every stylesheet a `<link rel="stylesheet" href="{{ 'x.css' | asset_url }}">` loads, and the text of every `<style>` element, with Liquid left out. A sibling combinator (`~`, `+`) right after the theme root reaches outside it, so it is an error. Nested rules are read as the browser reads them (`.a { body:has(&) {} }` styles `body`), and `@scope (.theme-x)` counts as the scope. `@import`, and a stylesheet loaded from a remote or computed address, load CSS the checker cannot see, so they are errors. Keyframes and font faces have no selectors of their own.
 
 ### `liquid/no-core-flow-styles`
 
-Checkout, sign-in and account are drawn by Queek in the store's brand colours and fonts. A selector naming `.core-checkout*`, `.core-auth*`, `.core-account*`, `.core-login*` or `.core-signup*` is an error. The cart is the theme's own and is not part of this.
+Checkout, sign-in and account are drawn by Queek in the store's brand colours and fonts. A selector naming `.core-checkout*`, `.core-auth*`, `.core-account*`, `.core-login*` or `.core-signup*` is an error, including an escaped spelling (`.core\2d checkout`) and a `class` attribute pattern that reaches them (`[class^="core-ch"]`). The cart is the theme's own and is not part of this.
 
 ### `liquid/js-boundary`
 
-Theme scripts (`assets/**/*.js`) may use the catalogue, `Queek.cart` and `Queek.sections`. They may not read or write sign-in tokens (the `queek_client_*` keys, any storage key that names a token or credential, `document.cookie`, walking all of `localStorage`), call checkout, sign-in or account API paths, or import server-only modules (`fs`, `child_process`, `next/server`, `node:*`…). A request to another host is a warning. Until scripts from outside authors are served from their own host, a theme whose `author` is not Queek ships no browser script at all.
+Theme scripts (`assets/**/*.js`) may use the catalogue, `Queek.cart` and `Queek.sections`. They may not read or write sign-in tokens (the `queek_client_*` keys, any storage key that names a token or credential, `document.cookie`, walking all of `localStorage`), call checkout, sign-in or account API paths, or import server-only modules (`fs`, `child_process`, `next/server`, `node:*`…). A request to another host is a warning. Until scripts from outside authors are served from their own host, a theme that Queek's pipeline has not marked first-party (`env.firstParty`) ships no browser script at all: every script-like file under `assets/` (`.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.tsx`, `.mts`, `.cts`, `.wasm`, any case) is an error. The script checks read the code, not its intent: a key or path built at run time is not seen.
 
 ### `liquid/cart-uses-api`
 

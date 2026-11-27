@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { toLiquidHtmlAST } from '@shopify/liquid-html-parser';
 import { finding, type Finding, type Severity, type ThemeContext } from '../types.js';
-import { FIRST_PARTY_AUTHOR } from './registry.js';
+import { SCRIPT_EXTENSION } from './registry.js';
 
 /** The public description of every `liquid/*` rule; each finding links to its heading. */
 export const LIQUID_DOCS = 'https://github.com/usequeek/theme-tools/blob/main/packages/theme-check/README.md';
@@ -37,13 +37,15 @@ export interface LiquidTheme {
   /** True when the folder holds any Liquid. Every `liquid/*` rule is silent on a theme that does not. */
   present: boolean;
   slug: string;
-  /** `theme.config.ts`'s `author`, lowercased; null when unknown. */
-  author: string | null;
+  /** True only when Queek's own pipeline said so (`CheckEnv.firstParty`); never read from the theme's files. */
+  firstParty: boolean;
   files: LiquidFile[];
   byPath: Map<string, LiquidFile>;
-  /** The theme's own CSS: what its `liquid.ts` entry imports, else `assets/**`. */
+  /** The theme's own CSS: what its `liquid.ts` entry imports (else `assets/**`), plus every stylesheet a `<link>` loads. */
   css: AssetFile[];
-  /** Browser scripts: `assets/**` `.js` and `.mjs`. */
+  /** Stylesheets a `<link>` loads that the checker cannot read: a remote URL, a computed name, a missing file. */
+  unreadableStylesheets: Array<{ file: string; line: number; href: string }>;
+  /** Browser scripts: every script-like file under `assets/` (`.js .mjs .cjs .jsx .ts .tsx .mts .cts`, any case). */
   scripts: AssetFile[];
   /** Absolute path of the theme (for existence checks). */
   dir: string;
@@ -95,34 +97,38 @@ function shift(node: unknown, by: number): void {
 }
 
 /**
- * The parser keeps an inline `<svg>`'s content as one run of text, so the markup inside it (attributes, handlers,
- * links) would be invisible to every rule. Parse that text as a fragment and hang it on the element as `parsed`.
+ * The parser keeps an inline `<svg>`'s content, and the body of a `{% raw %}` block, as one run of text, so the markup
+ * inside would be invisible to every rule. Parse that text as a fragment and hang it on the node as `parsed`. A raw
+ * block's own braces are literal text, so they are blanked before parsing.
  */
-function expandInlineSvg(node: unknown): void {
+function expandOpaqueMarkup(node: unknown): void {
   if (Array.isArray(node)) {
-    for (const item of node) expandInlineSvg(item);
+    for (const item of node) expandOpaqueMarkup(item);
     return;
   }
   if (!node || typeof node !== 'object') return;
   const element = node as Node;
-  if (element.type === 'HtmlRawNode' && element.name === 'svg' && typeof element.body?.value === 'string') {
+  const svg = element.type === 'HtmlRawNode' && String(element.name).toLowerCase() === 'svg';
+  const raw = element.type === 'LiquidRawTag' && element.name === 'raw';
+  if ((svg || raw) && typeof element.body?.value === 'string') {
     try {
-      const fragment = toLiquidHtmlAST(element.body.value, { mode: 'tolerant', allowUnclosedDocumentNode: true }) as unknown as Node;
-      shift(fragment, element.blockStartPosition?.end ?? 0);
-      expandInlineSvg(fragment);
+      const text = raw ? element.body.value.replace(/{{|{%/g, (brace: string) => `(${brace[1] === '{' ? '(' : '%'}`) : element.body.value;
+      const fragment = toLiquidHtmlAST(text, { mode: 'tolerant', allowUnclosedDocumentNode: true }) as unknown as Node;
+      shift(fragment, element.blockStartPosition?.end ?? element.body.position?.start ?? 0);
+      expandOpaqueMarkup(fragment);
       element.parsed = fragment;
     } catch {
-      // markup the parser cannot read inside the svg is left unexpanded
+      // markup the parser cannot read inside the svg or raw block is left unexpanded
     }
     return;
   }
-  for (const [name, value] of Object.entries(element)) if (value && typeof value === 'object' && !SKIP_KEYS.has(name)) expandInlineSvg(value);
+  for (const [name, value] of Object.entries(element)) if (value && typeof value === 'object' && !SKIP_KEYS.has(name)) expandOpaqueMarkup(value);
 }
 
 function parse(source: string): Pick<LiquidFile, 'ast' | 'error'> {
   try {
     const ast = toLiquidHtmlAST(source, { mode: 'strict', allowUnclosedDocumentNode: false }) as unknown as Node;
-    expandInlineSvg(ast);
+    expandOpaqueMarkup(ast);
     return { ast, error: null };
   } catch (caught) {
     const error = caught as Error & { loc?: { start?: { line?: number } } };
@@ -146,7 +152,7 @@ function slugOf(context: ThemeContext): string {
 function cssPaths(context: ThemeContext): string[] {
   const entry = context.read('liquid.ts');
   if (entry !== null) {
-    const imports = [...entry.matchAll(/import\s+['"](\.[^'"]+\.css)['"]/g)].map((match) => resolve(context.dir, match[1] ?? ''));
+    const imports = [...entry.matchAll(/import\s+(?:[\w$*{}\s,]+\s+from\s+)?['"](\.[^'"?]+\.css)(?:\?[^'"]*)?['"]/g)].map((match) => resolve(context.dir, match[1] ?? ''));
     return imports.filter((path) => existsSync(path)).map((path) => relative(context.dir, path).replace(/\\/g, '/'));
   }
   const files = listAll(join(context.dir, 'assets'), (name) => name.endsWith('.css')).map((path) => `assets/${path}`);
@@ -167,23 +173,47 @@ export function liquidTheme(context: ThemeContext): LiquidTheme {
     }
   }
 
-  const read = (paths: string[]): AssetFile[] => paths.map((path) => ({ path, source: readFileSync(join(context.dir, path), 'utf8') }));
-  const config = context.themeConfig as { author?: unknown } | null;
+  const read = (paths: string[]): AssetFile[] => paths.filter((path) => existsSync(join(context.dir, path))).map((path) => ({ path, source: readFileSync(join(context.dir, path), 'utf8') }));
+  const linked = linkedStylesheets(files);
+  const cssFiles = files.length > 0 ? [...new Set([...cssPaths(context), ...linked.assets])] : [];
   const theme: LiquidTheme = {
     present: files.length > 0,
     slug: slugOf(context),
-    author: typeof config?.author === 'string' ? config.author.trim().toLowerCase() : null,
+    firstParty: context.env.firstParty === true,
     files,
     byPath: new Map(files.map((file) => [file.path, file])),
-    css: files.length > 0 ? read(cssPaths(context)) : [],
-    scripts: files.length > 0 ? read(listAll(join(context.dir, 'assets'), (name) => /\.m?js$/.test(name)).map((path) => `assets/${path}`)) : [],
+    css: read(cssFiles),
+    unreadableStylesheets: linked.unreadable,
+    scripts: files.length > 0 ? read(listAll(join(context.dir, 'assets'), (name) => SCRIPT_EXTENSION.test(name)).map((path) => `assets/${path}`)) : [],
     dir: context.dir,
   };
   cache.set(context, theme);
   return theme;
 }
 
-export const isFirstParty = (theme: LiquidTheme): boolean => theme.author === FIRST_PARTY_AUTHOR;
+/** `{{ 'name' | asset_url }}` as the only content of an attribute value: the asset's name. */
+function assetNameOf(value: unknown): string | null {
+  const parts = value as Node[] | undefined;
+  const only = parts?.length === 1 ? parts[0] : undefined;
+  const markup = only?.type === 'LiquidVariableOutput' ? only.markup : undefined;
+  return markup?.type === 'LiquidVariable' && markup.expression?.type === 'String' && markup.filters?.[0]?.name === 'asset_url' ? String(markup.expression.value) : null;
+}
+
+/** The stylesheets Liquid files load with `<link rel="stylesheet">`: the assets (to be checked) and the ones that cannot be read. */
+function linkedStylesheets(files: LiquidFile[]): { assets: string[]; unreadable: Array<{ file: string; line: number; href: string }> } {
+  const assets = new Set<string>();
+  const unreadable: Array<{ file: string; line: number; href: string }> = [];
+  for (const file of files) {
+    walkFile(file, (node) => {
+      if (!isElement(node) || elementName(node) !== 'link' || !/(?:^|\s)stylesheet(?:\s|$)/i.test(attributeText(node, 'rel') ?? '')) return;
+      const href = attributesOf(node).find((attribute) => attributeName(attribute) === 'href');
+      const name = href ? assetNameOf(href.value) : null;
+      if (name !== null) assets.add(`assets/${name}`);
+      else unreadable.push({ file: file.path, line: lineOf(file.source, node.position?.start ?? 0), href: href ? (staticText(href.value) ?? 'a computed address') : 'no href' });
+    });
+  }
+  return { assets: [...assets], unreadable };
+}
 
 /** 1-based line of a character offset. */
 export function lineOf(source: string, offset: number): number {
@@ -305,6 +335,11 @@ export function attributesOf(element: Node): Node[] {
   };
   collect(element.attributes);
   return found;
+}
+
+/** An element's own attributes only, not those a `{% if %}` inside the tag adds. */
+export function directAttributesOf(element: Node): Node[] {
+  return ((element.attributes ?? []) as Node[]).filter(isAttribute);
 }
 
 /** The value of a plain-text attribute (`type="application/json"`); null when absent or built with Liquid. */

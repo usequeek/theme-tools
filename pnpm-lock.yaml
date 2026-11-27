@@ -301,7 +301,7 @@ importers:
   packages/theme-check:
     dependencies:
       '@shopify/liquid-html-parser':
-        specifier: ~2.12.2
+        specifier: 2.12.2
         version: 2.12.2
       jiti:
         specifier: ^2.7.0

@@ -105,6 +105,11 @@ export interface CheckEnv {
    * submission pipeline itself, never by the developer.
    */
   submission: boolean;
+  /**
+   * True only when Queek's own pipeline is checking its own theme. The rules that hold outside themes to a stricter
+   * contract (`liquid/js-boundary`'s interim script ban) read this and nothing a theme says about itself. Default false.
+   */
+  firstParty?: boolean;
 }
 
 export interface ThemeContext {

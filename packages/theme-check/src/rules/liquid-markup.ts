@@ -5,8 +5,8 @@ import {
   UNSUPPORTED_FILTER_REASONS, UNSUPPORTED_TAG_REASONS, MAX_COMPLEXITY, MAX_LIQUID_FILE_BYTES, MAX_NESTING_DEPTH,
 } from '../liquid/registry.js';
 import {
-  at, atNode, attributeName, attributesOf, attributeText, elementName, enclosingElements, isAttribute, isElement, leadingText,
-  liquidTheme, reaches, staticText, walk, walkFile, type LiquidFile, type LiquidTheme, type Node,
+  at, atNode, attributeName, attributesOf, attributeText, directAttributesOf, elementName, enclosingElements, isAttribute, isElement, leadingText,
+  closure, liquidTheme, reaches, staticText, walk, walkFile, type LiquidFile, type LiquidTheme, type Node,
 } from '../liquid/source.js';
 
 /** A rule that checks each parsed Liquid file on its own; silent on a theme with no Liquid. */
@@ -52,6 +52,13 @@ export const syntaxErrorRule: Rule = {
             ? 'Conditions chain `and`/`or` from right to left and `contains` takes a plain value: nest the `if` tags instead of combining the comparisons.'
             : 'Check the tag against the Liquid syntax; the renderer reads it in strict mode.';
         findings.push(atNode(context, 'liquid/syntax-error', 'reject', file, node, `\`{% ${name} %}\` has arguments the renderer cannot read: ${quoted(node.markup)}`, hint));
+      });
+      // `{{ … }}` is parsed as strictly as a tag: a word where a filter belongs, a doubled pipe, a missing name.
+      walkFile(file, (node) => {
+        if (node.type === 'LiquidVariableOutput' && typeof node.markup === 'string' && node.markup.trim() !== '') {
+          findings.push(atNode(context, 'liquid/syntax-error', 'reject', file, node, `\`{{ ${node.markup.trim()} }}\` is not an expression the renderer can read`,
+            'Check for two values side by side, a doubled `|`, or a filter with no name; the renderer fails the section on it.'));
+        }
       });
     }
     return findings;
@@ -103,6 +110,8 @@ export const reservedWordRule = perFile(
 // ---------------------------------------------------------------------------------------------------------------------
 // attributes, scripts and escaping
 
+const startsWithData = (name: unknown): boolean => leadingText(name).toLowerCase().startsWith('data-');
+
 export const reservedAttributeRule = perFile(
   'liquid/reserved-attribute',
   'no data-qk-* attributes: the adapter owns them and strips a theme\'s',
@@ -114,6 +123,9 @@ export const reservedAttributeRule = perFile(
       if (name?.startsWith('data-qk-')) {
         findings.push(atNode(context, 'liquid/reserved-attribute', 'reject', file, node, `\`${name}\` is reserved for Queek's own markup (section wrappers, the engine marker, pending state); the splice removes it from a theme's output`,
           'Use another `data-` prefix of your own, or a `data-queek-*` behaviour binding from the runtime (for example `data-queek-action`).'));
+      } else if (name === null && startsWithData(node.name)) {
+        findings.push(atNode(context, 'liquid/reserved-attribute', 'reject', file, node, 'a `data-` attribute name is built with Liquid, which hides it from the check for the reserved `data-qk-*` names',
+          'Write the attribute name out, one `{% if %}` branch per name.'));
       }
     });
     return findings;
@@ -121,87 +133,175 @@ export const reservedAttributeRule = perFile(
 );
 
 const ESCAPING_FILTERS = new Set(['escape', 'h', 'escape_once']);
+/** Filters that leave JSON text intact (trimming, joining, replacing); the others (`slice`, `truncate`, `first`…) cut it up. */
+const JSON_PRESERVING_FILTERS = new Set(['strip', 'lstrip', 'rstrip', 'strip_newlines', 'append', 'prepend', 'default', 'replace', 'replace_first', 'replace_last', 'remove', 'remove_first', 'remove_last', 'newline_to_br']);
 
-/** True when a run of nodes prints a `| json` value (not one only assigned or compared). */
+/** True when a value comes out of these filters as JSON text: `json` is in the chain and only text-preserving filters follow it. */
+function endsAsJson(filters: Node[]): boolean {
+  const last = filters.map((filter) => filter.name).lastIndexOf('json');
+  return last >= 0 && filters.slice(last + 1).every((filter) => JSON_PRESERVING_FILTERS.has(filter.name) || ESCAPING_FILTERS.has(filter.name));
+}
+
+const endsEscaped = (filters: Node[]): boolean => ESCAPING_FILTERS.has(filters.at(-1)?.name);
+
+/** The value an output prints: `{{ … }}` and `{% echo … %}` (also inside `{% liquid %}`). */
+function printedValue(node: Node): Node | null {
+  if (node.type === 'LiquidVariableOutput' && node.markup?.type === 'LiquidVariable') return node.markup;
+  if (node.type === 'LiquidTag' && node.name === 'echo' && node.markup?.type === 'LiquidVariable') return node.markup;
+  return null;
+}
+
+/** True when a run of nodes prints a JSON value that is not escaped (not one only assigned or compared). */
 function printsJson(nodes: unknown): boolean {
   let found = false;
   walk(nodes, (node) => {
-    if (node.type === 'LiquidVariableOutput' && node.markup?.type === 'LiquidVariable' && node.markup.filters?.some((filter: Node) => filter.name === 'json') && !ESCAPING_FILTERS.has(node.markup.filters.at(-1)?.name)) found = true;
+    const value = printedValue(node);
+    if (value && endsAsJson(value.filters ?? []) && !endsEscaped(value.filters ?? [])) found = true;
   });
   return found;
 }
 
 export const jsonInAttributeRule = perFile(
   'liquid/json-in-attribute',
-  '`| json` only inside <script>, a single-quoted attribute, or followed by `| escape`',
+  '`| json` only inside <script>, a single-quoted attribute, or followed by `| escape` (never in an unquoted attribute)',
   (context, file) => {
     const findings: Finding[] = [];
-    // A variable that holds JSON: assigned from `| json`, or captured around JSON output. Printing it is where the quote matters.
+    // A variable that holds JSON: assigned from `| json` (and text-preserving filters), or captured around JSON output.
     const jsonVariables = new Set<string>();
     walkFile(file, (node) => {
-      if (node.type === 'LiquidTag' && node.name === 'assign' && node.markup?.value?.filters?.at(-1)?.name === 'json') jsonVariables.add(node.markup.name);
+      if (node.type === 'LiquidTag' && node.name === 'assign' && node.markup?.value && endsAsJson(node.markup.value.filters ?? []) && !endsEscaped(node.markup.value.filters ?? [])) jsonVariables.add(node.markup.name);
       if (node.type === 'LiquidTag' && node.name === 'capture' && printsJson(node.children)) jsonVariables.add(node.markup?.name);
     });
 
     walkFile(file, (node, ancestors) => {
-      if (node.type !== 'LiquidVariableOutput' || node.markup?.type !== 'LiquidVariable') return;
-      const filters = (node.markup.filters ?? []) as Node[];
-      const expression = node.markup.expression as Node;
-      const holdsJson = filters.some((filter) => filter.name === 'json')
-        || (expression?.type === 'VariableLookup' && expression.lookups.length === 0 && jsonVariables.has(expression.name));
-      if (!holdsJson) return;
+      const value = printedValue(node);
+      if (!value) return;
+      const filters = (value.filters ?? []) as Node[];
+      const expression = value.expression as Node;
+      const direct = endsAsJson(filters);
+      const viaVariable = expression?.type === 'VariableLookup' && expression.lookups.length === 0 && jsonVariables.has(expression.name);
+      if (!direct && !viaVariable) return;
       // Inside a capture the JSON is being assembled, not printed: the captured variable is checked where it is output.
       if (ancestors.some((ancestor) => ancestor.type === 'LiquidTag' && ancestor.name === 'capture')) return;
-      const last = filters.at(-1)?.name;
-      if (last && ESCAPING_FILTERS.has(last) && filters.some((filter) => filter.name === 'json')) return;
 
+      const escaped = endsEscaped(filters);
       const attribute = [...ancestors].reverse().find(isAttribute);
-      let where: string | null = null;
+      let problem: string | null = null;
       if (attribute) {
-        if (attribute.type === 'AttrSingleQuoted') return;
-        where = attribute.type === 'AttrDoubleQuoted' ? 'a double-quoted attribute' : 'an unquoted attribute';
+        if (attribute.type === 'AttrUnquoted') problem = 'an unquoted attribute, where the first space in the JSON ends the value (escaping does not help)';
+        else if (attribute.type === 'AttrDoubleQuoted' && !escaped) problem = 'a double-quoted attribute, where its own `"` ends the attribute and breaks the markup';
       } else {
         const element = [...ancestors].reverse().find(isElement);
-        if (element && elementName(element) === 'script') return;
-        where = 'markup outside a <script> element';
+        if (!(element && elementName(element) === 'script') && !escaped) problem = 'markup outside a `<script>` element or a single-quoted attribute, where JSON does not belong';
       }
-      const via = filters.some((filter) => filter.name === 'json') ? '`| json`' : `\`${expression.name}\`, which holds JSON,`;
-      findings.push(atNode(context, 'liquid/json-in-attribute', 'reject', file, node,
-        `${via} is printed raw in ${where}: its own \`"\` ends the attribute and breaks the markup`,
-        'Add `| escape` (`data-x="{{ value | json | escape }}"`), use a single-quoted attribute, or put the JSON in `<script type="application/json">`.', ancestors));
+      if (problem) {
+        const via = direct ? '`| json`' : `\`${expression.name}\`, which holds JSON,`;
+        findings.push(atNode(context, 'liquid/json-in-attribute', 'reject', file, node, `${via} is printed raw in ${problem}`,
+          attribute?.type === 'AttrUnquoted' ? 'Quote the attribute: `data-x=\'{{ value | json }}\'` or `data-x="{{ value | json | escape }}"`.'
+            : 'Add `| escape` (`data-x="{{ value | json | escape }}"`), use a single-quoted attribute, or put the JSON in `<script type="application/json">`.', ancestors));
+      }
     });
     return findings;
   },
 );
 
-/** Browsers ignore whitespace and control characters inside a URL scheme (`java\tscript:`), so the check drops them first. */
-const withoutControlOrSpace = (text: string): string => Array.from(text).filter((char) => char.charCodeAt(0) > 32).join('');
+/** A browser drops tabs and newlines anywhere in a URL, and leading spaces and control characters, before reading its scheme. */
+function withoutControlOrSpace(text: string): string {
+  const kept = Array.from(text).filter((char) => ![9, 10, 13].includes(char.charCodeAt(0)));
+  while (kept.length > 0 && (kept[0]?.charCodeAt(0) ?? 33) <= 32) kept.shift();
+  return kept.join('');
+}
+
+const NAMED_ENTITIES: Record<string, string> = { colon: ':', tab: '\t', newline: '\n', nbsp: ' ', lpar: '(', rpar: ')' };
+function decodeEntities(text: string): string {
+  return text.replace(/&#x([0-9a-f]+);?|&#(\d+);?|&([a-z]+);?/gi, (match: string, hex?: string, decimal?: string, name?: string) => {
+    const code = hex ? Number.parseInt(hex, 16) : decimal ? Number.parseInt(decimal, 10) : null;
+    if (code !== null) return code <= 0x10ffff ? String.fromCodePoint(code) : match;
+    return NAMED_ENTITIES[(name ?? '').toLowerCase()] ?? match;
+  });
+}
+
+/**
+ * What an attribute value starts with once the browser has read it: its text with entities decoded, Liquid left out and
+ * the literal of `{{ 'text' }}` put in, so `&#106;avascript:`, `java{{ '' }}script:` and `{{ 'javascript:…' }}` all read
+ * as `javascript:`.
+ */
+function urlText(value: unknown): string {
+  let text = '';
+  for (const part of (Array.isArray(value) ? value : []) as Node[]) {
+    if (part.type === 'TextNode') text += part.value;
+    else if (part.type === 'LiquidVariableOutput' && part.markup?.type === 'LiquidVariable' && part.markup.expression?.type === 'String') text += String(part.markup.expression.value);
+  }
+  return withoutControlOrSpace(decodeEntities(text));
+}
+
+/** `{{ … }}` or `{% echo %}` written between an element's attributes (not inside one's value), through `{% if %}` branches too. */
+function outputsAmongAttributes(element: Node): Node[] {
+  const found: Node[] = [];
+  const collect = (nodes: unknown): void => {
+    for (const node of (Array.isArray(nodes) ? nodes : []) as Node[]) {
+      if (node.type === 'LiquidVariableOutput' || (node.type === 'LiquidTag' && node.name === 'echo')) found.push(node);
+      else if (node.type === 'LiquidTag' || node.type === 'LiquidBranch') collect(node.children);
+    }
+  };
+  collect(element.attributes);
+  return found;
+}
 
 const URL_ATTRIBUTES = new Set(['href', 'src', 'action', 'formaction', 'xlink:href', 'poster', 'data', 'cite', 'background', 'ping']);
+const SCRIPT_SCHEME = /^(?:javascript|vbscript):/i;
+const ACTIVE_STYLE = /url\(\s*['"]?\s*(?:javascript|vbscript):|expression\s*\(/i;
 
 export const noInlineScriptRule = perFile(
   'liquid/no-inline-script',
-  'no <script> but application/json, no on* handlers, no srcdoc, no javascript: URLs',
+  'no <script> but application/json, no on* handlers, srcdoc or script URLs, no names built with Liquid, no <base> or <meta http-equiv>',
   (context, file) => {
     const findings: Finding[] = [];
-    walkFile(file, (node) => {
-      if (isElement(node) && elementName(node) === 'script') {
-        const type = attributeText(node, 'type')?.trim().toLowerCase() ?? null;
-        if (!type || !/^application\/json\s*(;.*)?$/.test(type)) {
-          findings.push(atNode(context, 'liquid/no-inline-script', 'reject', file, node, '`<script>` is not allowed in a theme\'s markup: Queek serves pages under a strict script policy',
-            'Put the script in `assets/theme.js`. Data for that script goes in `<script type="application/json" data-queek-json>{{ data | json }}</script>`.'));
+    const flag = (node: Node, found: string, fix: string, ancestors?: readonly Node[]): void => {
+      findings.push(atNode(context, 'liquid/no-inline-script', 'reject', file, node, found, fix, ancestors));
+    };
+    walkFile(file, (node, ancestors) => {
+      if (isElement(node)) {
+        const name = elementName(node);
+        if (name === null) {
+          flag(node, 'an element name is built with Liquid, which hides it from the checks (`<{{ \'script\' }}>`)', 'Write the tag name out, one `{% if %}` branch per name (`{% if level == 2 %}<h2>…</h2>{% endif %}`).', ancestors);
+          return;
+        }
+        if (name === 'script') {
+          // The type must be written on the tag itself: a type only one `{% if %}` branch adds does not make the script data.
+          const type = directAttributesOf(node).filter((attribute) => attributeName(attribute) === 'type').map((attribute) => staticText(attribute.value)?.trim().toLowerCase() ?? null)[0] ?? null;
+          if (!type || !/^application\/json\s*(;.*)?$/.test(type)) {
+            flag(node, '`<script>` is not allowed in a theme\'s markup: Queek serves pages under a strict script policy',
+              'Put the script in `assets/theme.js`. Data for that script goes in `<script type="application/json" data-queek-json>{{ data | json }}</script>`.', ancestors);
+          }
+        }
+        for (const stray of outputsAmongAttributes(node)) {
+          flag(stray, 'a Liquid output sits among the element\'s attributes, so it can write any attribute (`<div {{ \'onclick\' }}="x()">`) past the checks', 'Write each attribute out, with `{% if %}` around it when it is conditional.', ancestors);
+        }
+        if (name === 'base') flag(node, '`<base>` changes where every relative link and script on the page points', 'Remove it; write the full path in each link.', ancestors);
+        if (name === 'meta' && attributeText(node, 'http-equiv') !== null) flag(node, '`<meta http-equiv>` can redirect or reconfigure the page', 'Remove it; Queek owns the document head.', ancestors);
+        if ((name === 'animate' || name === 'set') && /^(?:xlink:)?href$/i.test(attributeText(node, 'attributename') ?? '')) {
+          flag(node, `\`<${name}>\` rewrites a link's address while the page runs, which can turn it into a script URL`, 'Remove the animation of `href`.', ancestors);
+        }
+        if (name === 'object' || name === 'embed') {
+          const target = attributesOf(node).find((attribute) => attributeName(attribute) === (name === 'object' ? 'data' : 'src'));
+          if (target && /^data:/i.test(urlText(target.value))) flag(node, `\`<${name}>\` loads a \`data:\` document, which can run script`, 'Link to a file under `assets/` instead.', ancestors);
         }
       }
       if (!isAttribute(node)) return;
       const name = attributeName(node);
-      if (!name) return;
+      if (name === null) {
+        if (!startsWithData(node.name)) flag(node, 'an attribute name is built with Liquid, which hides handlers like `onclick` from the checks', 'Write the attribute name out, one `{% if %}` branch per name.', ancestors);
+        return;
+      }
       if (/^on[a-z]/.test(name)) {
-        findings.push(atNode(context, 'liquid/no-inline-script', 'reject', file, node, `\`${name}\` is an inline event handler, which Queek's script policy blocks`,
-          'Listen for the event in `assets/theme.js`, or use a `data-queek-action` binding.'));
+        flag(node, `\`${name}\` is an inline event handler, which Queek's script policy blocks`, 'Listen for the event in `assets/theme.js`, or use a `data-queek-action` binding.', ancestors);
       } else if (name === 'srcdoc') {
-        findings.push(atNode(context, 'liquid/no-inline-script', 'reject', file, node, '`srcdoc` runs inline markup and is not allowed', 'Point the iframe at a URL with `src`.'));
-      } else if (URL_ATTRIBUTES.has(name) && /^(?:javascript|vbscript):/i.test(withoutControlOrSpace(leadingText(node.value)))) {
-        findings.push(atNode(context, 'liquid/no-inline-script', 'reject', file, node, `\`${name}\` holds a \`javascript:\` URL, which runs script`, 'Use a real link, or a button that `assets/theme.js` listens to.'));
+        flag(node, '`srcdoc` runs inline markup and is not allowed', 'Point the iframe at a URL with `src`.', ancestors);
+      } else if (URL_ATTRIBUTES.has(name) && SCRIPT_SCHEME.test(urlText(node.value))) {
+        flag(node, `\`${name}\` holds a \`javascript:\` URL, which runs script`, 'Use a real link, or a button that `assets/theme.js` listens to.', ancestors);
+      } else if (name === 'style' && ACTIVE_STYLE.test(decodeEntities(((node.value ?? []) as Node[]).filter((part) => part.type === 'TextNode').map((part) => part.value).join(' ')))) {
+        flag(node, '`style` holds a `javascript:` URL or `expression()`, which can run script', 'Remove it.', ancestors);
       }
     });
     return findings;
@@ -226,7 +326,7 @@ export const noRawTextInForeignRule = perFile(
             name === 'title' ? 'Name the svg with `role="img"` and `aria-label` instead of a `<title>` child.' : `Move the \`<${name}>\` out of the \`<${inside}>\`.`));
         }
       }
-      if (isAttribute(node) && parents.includes('noscript') && /<\/noscript/i.test(staticText(node.value) ?? leadingText(node.value))) {
+      if (isAttribute(node) && parents.includes('noscript') && /<\/noscript/i.test(((node.value ?? []) as Node[]).filter((part) => part.type === 'TextNode').map((part) => part.value).join(' '))) {
         findings.push(atNode(context, 'liquid/no-raw-text-in-foreign', 'reject', file, node, 'an attribute inside `<noscript>` contains `</noscript`, which ends the element early', 'Remove the text from the attribute value.'));
       }
     });
@@ -385,7 +485,10 @@ export const layoutSingleRootRule: Rule = {
       if (name === null || ['html', 'head', 'body', 'script', 'style', 'svg'].includes(name) || root.type === 'HtmlVoidElement') {
         findings.push(atNode(context, rule, 'reject', file, root, `\`<${name ?? '…'}>\` cannot be the root: Next owns the document, and the root must be an element that can hold the page`, 'Use a `<div>`.'));
       }
-      const hasContent = outputs.length > 0 && JSON.stringify(root).includes('"content_for_layout"');
+      let hasContent = false;
+      walk(root, (inner) => {
+        if (isContentForLayout(inner)) hasContent = true;
+      });
       if (outputs.length === 1 && !hasContent) {
         findings.push(atNode(context, rule, 'reject', file, root, '`{{ content_for_layout }}` is outside the root element', 'Move it inside the root.'));
       }
@@ -437,7 +540,10 @@ export const announcementClassRule: Rule = {
       walkFile(file, (node) => {
         if (!first && readsAnnouncement(node)) first = node;
       });
-      if (first && !reaches(theme, file, hasAnnouncementClass)) {
+      // The class may sit in the file, in a snippet it renders, or on the section that renders the file.
+      const carried = (candidate: LiquidFile): boolean => reaches(theme, candidate, hasAnnouncementClass);
+      const bar = (): boolean => carried(file) || theme.files.some((caller) => caller.ast && closure(theme, caller).includes(file) && carried(caller));
+      if (first && !bar()) {
         findings.push(atNode(context, 'liquid/announcement-class', 'reject', file, first, 'the file draws the header announcement, but no element has a class containing `announcement`; the merchant editor cannot select the bar',
           'Give the bar\'s container a class such as `class="al-announcement"` (any class containing the word).'));
       }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { LIQUID_RULES } from '../src/rules/liquid.js';
 import { RULES } from '../src/run.js';
 import { checkTheme } from '../src/run.js';
-import { check, errors, found, LIQUID_IDS, theme, toCrlf, warnings } from './liquid-helpers.js';
+import { check, errors, FIRST_PARTY, found, LIQUID_IDS, theme, toCrlf, warnings } from './liquid-helpers.js';
 
 const section = (body: string, schema = '{ "name": "Test", "settings": [] }'): string => `${body}\n\n{% schema %}\n${schema}\n{% endschema %}\n`;
 
@@ -19,7 +19,7 @@ describe('the fixture theme', () => {
   it('passes the same with Windows line endings in every file', async () => {
     const dir = theme();
     toCrlf(dir);
-    const { findings } = await checkTheme(dir, { only: LIQUID_IDS });
+    const { findings } = await checkTheme(dir, { only: LIQUID_IDS, env: FIRST_PARTY });
     expect(findings).toEqual([]);
   });
 
@@ -88,6 +88,8 @@ describe('liquid/json-in-attribute', () => {
     expect(await check({ 'snippets/card.liquid': '{% assign j = x | json %}<div data-x="{{ j }}"></div>' }, rule)).toHaveLength(1);
     expect(await check({ 'snippets/card.liquid': '{% capture j %}{"a":{{ x | json }}}{% endcapture %}<div data-x="{{ j }}"></div>' }, rule)).toHaveLength(1);
     expect(await check({ 'snippets/card.liquid': '{% capture j %}{"a":{{ x | json }}}{% endcapture %}<script type="application/json">{{ j }}</script>' }, rule)).toEqual([]);
+    // The contract's own safe form: assign the JSON, escape it where it is printed.
+    expect(await check({ 'snippets/card.liquid': '{% assign d = x | json %}<div data-x="{{ d | escape }}"></div>' }, rule)).toEqual([]);
     // Only the first character of the JSON is kept here (a type sniff), which is safe to print.
     expect(await check({ 'snippets/card.liquid': '{% assign kind = line | json | slice: 0 %}<div data-k="{{ kind }}"></div>' }, rule)).toEqual([]);
   });
@@ -133,7 +135,7 @@ describe('liquid/no-raw-text-in-foreign', () => {
 describe('liquid/island-known', () => {
   const rule = 'liquid/island-known';
   it('passes known islands with the arguments they read', async () => {
-    expect(await check({ 'snippets/card.liquid': "{% island 'language-switcher', variant: 'menu', class_name: 'x' %}{% island 'blog-related', heading: title %}" }, rule)).toEqual([]);
+    expect(await check({ 'snippets/card.liquid': "{% island 'language-switcher', variant: 'menu', class_name: 'x' %}{% island 'post-categories', item_class: 'x' %}" }, rule)).toEqual([]);
   });
   it('flags an unknown island and suggests the nearest', async () => {
     const [finding] = await check({ 'snippets/card.liquid': "{% island 'powerd-by' %}" }, rule);
@@ -147,6 +149,8 @@ describe('liquid/island-known', () => {
   it('flags a missing required argument, and warns about a dropped or planned one', async () => {
     expect(found(await check({ 'snippets/card.liquid': "{% island 'product-metafields' %}" }, rule))).toEqual(['the `product-metafields` island needs `product:`; without it nothing is drawn']);
     expect(warnings(await check({ 'snippets/card.liquid': "{% island 'powered-by', color: 'red' %}" }, rule))).toHaveLength(1);
+    // The resolver reads these only where it is told to: blog-related and blog-share take nothing, post-categories only item_class.
+    expect(warnings(await check({ 'snippets/card.liquid': "{% island 'blog-related', heading: 'x', class_name: 'y' %}{% island 'blog-share', class_name: 'y' %}{% island 'post-categories', class_name: 'y' %}" }, rule))).toHaveLength(4);
     expect(warnings(await check({ 'snippets/card.liquid': "{% island 'quantity', product: product.p_id %}" }, rule))).toHaveLength(1);
   });
 });

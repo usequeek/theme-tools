@@ -104,6 +104,7 @@ export interface IslandSpec {
   planned?: boolean;
 }
 
+/** The arguments each island's server-side resolver reads (`createIslandResolver`); keep in step with it. */
 export const ISLANDS: Readonly<Record<string, IslandSpec>> = {
   'powered-by': { args: [] },
   'variant-picker': { args: ['product'], required: ['product'] },
@@ -117,9 +118,9 @@ export const ISLANDS: Readonly<Record<string, IslandSpec>> = {
   'subscribe-form': { args: ['heading', 'tagline', 'cta', 'layout'] },
   'page-blocks': { args: [] },
   'post-meta': { args: ['class_name'] },
-  'post-categories': { args: ['class_name', 'item_class'] },
-  'blog-share': { args: ['class_name'] },
-  'blog-related': { args: ['heading', 'class_name'] },
+  'post-categories': { args: ['item_class'] },
+  'blog-share': { args: [] },
+  'blog-related': { args: [] },
   'blog-category-filter': { args: ['variant', 'class_name'] },
   'blog-pagination': { args: ['class_name'] },
   quantity: { args: ['product'], required: ['product'], planned: true },
@@ -163,15 +164,16 @@ export const MAX_COMPLEXITY = 120;
 export const WARN_JS_GZIP_BYTES = 10_000;
 export const WARN_CSS_GZIP_BYTES = 100_000;
 
-/** Interim: until the secure origin ships, a theme by anyone but Queek ships no browser script. */
+/** Interim: until the secure origin ships, a theme not marked first-party by Queek's own pipeline ships no browser script. */
 export const OUTSIDE_THEME_SCRIPTS_ALLOWED = false;
-export const FIRST_PARTY_AUTHOR = 'queek';
+/** Every file a browser could run as a script, in any case. */
+export const SCRIPT_EXTENSION = /\.(?:[cm]?jsx?|[cm]?tsx?|wasm)$/i;
 
-/** The theme's CSS selectors the framework owns on the checkout, sign-in and account flows. */
-export const CORE_FLOW_CLASS = /core-(?:checkout|auth|account|login|signup)/i;
+/** The class prefixes of the markup the framework owns on the checkout, sign-in and account flows. */
+export const CORE_FLOW_CLASSES = ['core-checkout', 'core-auth', 'core-account', 'core-login', 'core-signup'] as const;
 
 /** Browser storage keys and API paths a theme script must never touch. */
-export const TOKEN_KEY = /queek_client_|(?:access|refresh|auth|bearer|session|id)[_-]?token|\bjwt\b|credential/i;
+export const TOKEN_KEY = /queek_client_|(?<![a-z0-9])(?:access|refresh|auth|bearer|session|id)[_-]?token|(?<![a-z0-9])jwt(?![a-z0-9])|credential/i;
 export const SENSITIVE_API = /(?:^|\/)client\/(?:auth\b|store\/(?:order\/checkout|orders?\b|addresses\b|payment\b|wishlist-items\b|offers\b))|\/api\/storefront\/password/i;
 export const FLOW_PATH = /^\/?(?:[a-z0-9-]+\/)?(?:checkout|account|auth)(?:[/?#]|$)/i;
 export const SERVER_ONLY_MODULES: ReadonlySet<string> = new Set([

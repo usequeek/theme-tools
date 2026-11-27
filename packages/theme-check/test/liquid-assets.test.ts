@@ -25,7 +25,7 @@ describe('liquid/css-scoped', () => {
       'liquid.ts': "import './theme.css';\nimport './styles/a.css';\nexport default {};\n", 'theme.css': '.theme-demo a { x: y }', 'styles/a.css': 'body { x: y }',
       'styles/unused.css': 'p { x: y }', 'assets/theme.css': 'p { x: y }',
     }, rule);
-    expect(found(findings)).toEqual(['`body` is not under `.theme-demo`, so it styles every page, checkout and sign-in included']);
+    expect(found(findings)).toEqual(['`body` is not under `.theme-demo`, so it styles outside the theme: every page, checkout and sign-in included']);
     expect(findings[0]?.where).toContain('styles/a.css:1');
   });
 });
@@ -68,8 +68,8 @@ describe('liquid/js-boundary', () => {
     ["sessionStorage.setItem('auth_token', x);", 'sessionStorage.setItem'],
     ["Object.keys(localStorage);", 'walks everything in storage'],
     ["localStorage.key(0);", 'walks everything in storage'],
-    ["fetch('/api/v1/client/auth/me');", 'checkout, sign-in or account API'],
-    ["fetch('/api/v1/client/store/orders');", 'checkout, sign-in or account API'],
+    ["fetch('/api/v1/client/auth/me');", 'reaches checkout, sign-in or account'],
+    ["fetch('/api/v1/client/store/orders');", 'reaches checkout, sign-in or account'],
     ["fetch('/checkout/pay', { method: 'POST' });", 'reaches checkout, sign-in or account'],
     ["const x = new XMLHttpRequest(); x.open('GET', '/account/orders');", 'reaches checkout, sign-in or account'],
     ["import fs from 'fs';", 'server-only module'],
@@ -90,12 +90,25 @@ describe('liquid/js-boundary', () => {
   it('passes storage the theme owns, same-store requests, links to /account, and the cart API object', async () => {
     expect(await script("localStorage.setItem('demo-seen', '1'); fetch('/api/v1/client/store/products'); location.href = '/account'; Queek.cart.add([]); fetch('/shop?q=a');")).toEqual([]);
   });
-  it('rejects every script of a theme by another author for now, and not Queek\'s own', async () => {
-    const outside = await check({ 'theme.config.ts': "export default { name: 'Demo', slug: 'demo', author: 'Acme' };" }, rule);
+  it('rejects every script of a theme Queek has not marked first-party, whatever its author says', async () => {
+    const outside = await check({}, rule, {});
     expect(outside).toHaveLength(1);
     expect(outside[0]?.found).toContain('ships no browser script yet');
-    expect(await check({}, rule)).toEqual([]);
-    expect(await check({ 'theme.config.ts': "export default { name: 'Demo', slug: 'demo', author: 'QUEEK' };" }, rule)).toEqual([]);
+    // The theme's own word counts for nothing: the flag comes only from the caller.
+    expect(await check({ 'theme.config.ts': "export default { name: 'Demo', slug: 'demo', author: 'Queek' };" }, rule, {})).toHaveLength(1);
+    expect(await check({}, rule, { firstParty: true })).toEqual([]);
+  });
+  it.each(['assets/x.cjs', 'assets/x.JS', 'assets/x.Mjs', 'assets/x.jsx', 'assets/x.ts', 'assets/nested/x.TSX', 'assets/x.wasm'])('counts %s as a script for an outside theme', async (path) => {
+    const findings = await check({ [path]: 'export {};' }, rule, {});
+    expect(findings.filter((finding) => finding.where?.includes(path))).toHaveLength(1);
+  });
+  it('does not call a real token key a token: grid_token passes, id_token is flagged', async () => {
+    expect(await script("sessionStorage.setItem('grid_token', '1'); localStorage.getItem('valid-tokens');")).toEqual([]);
+    expect(await script("sessionStorage.setItem('id_token', '1');")).toHaveLength(1);
+    expect(await script("localStorage.getItem('authToken');")).toHaveLength(1);
+  });
+  it('reports a request to a checkout or auth path once', async () => {
+    expect(await script("fetch('/api/v1/client/auth/me');")).toHaveLength(1);
   });
 });
 

@@ -5,7 +5,7 @@ import {
   FIELD_ID, FIELD_TYPE_ALIASES, FIELD_TYPES, FRAMEWORK_SECTION_TYPES, POLICY_PAGE_KINDS, REQUIRED_STANDALONE_SECTIONS, SECTION_SCOPES,
   SHAPE_SCOPES, STANDALONE_SECTIONS, TEMPLATES,
 } from '../liquid/registry.js';
-import { at, liquidTheme, reaches, walkFile, type LiquidFile, type Node } from '../liquid/source.js';
+import { at, lineOf, liquidTheme, reaches, walkFile, type LiquidFile, type Node } from '../liquid/source.js';
 
 const SECTION_FILE = /^([a-z0-9_]+)--([a-z0-9-]+)$/;
 
@@ -150,7 +150,7 @@ export const schemaValidRule: Rule = {
       const scope = sectionScope(file);
       const blocks = schemasOf(file);
       const report = (found: string, fix: string, severity: 'reject' | 'warn' = 'reject'): void => {
-        findings.push(at(context, 'liquid/schema-valid', severity, file.path, blocks[0] ? lineNumber(file, blocks[0]) : null, found, fix));
+        findings.push(at(context, 'liquid/schema-valid', severity, file.path, blocks[0] ? lineOf(file.source, blocks[0].position?.start ?? 0) : null, found, fix));
       };
       if (blocks.length === 0) {
         if (scope) report('the section has no `{% schema %}`; a variant needs one to be listed in the editor', 'Add `{% schema %}{ "name": "…", "settings": [ … ] }{% endschema %}` at the end of the file.');
@@ -228,11 +228,6 @@ export const schemaValidRule: Rule = {
     return findings;
   },
 };
-
-function lineNumber(file: LiquidFile, node: Node): number {
-  const offset = node.position?.start ?? 0;
-  return file.source.slice(0, offset).split('\n').length;
-}
 
 export const noFrameworkSectionRule: Rule = {
   id: 'liquid/no-framework-section',
