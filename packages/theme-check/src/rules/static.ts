@@ -7,6 +7,7 @@ import { SCREENSHOT_LOCK, TEMPLATE_DESCRIPTION_MAX, TEMPLATE_DESCRIPTION_PLACEHO
 import { copyViolations, isTestimonialSection, manifestViolations } from '../utils/template-copy.js';
 import { bundledVocabularyView, type VocabularyView } from '../utils/business-vocabulary.js';
 import { themeSourceFiles } from '../context.js';
+import { isFirstParty } from '../liquid/first-party.js';
 import { localeFileParityRule, localeKeyNamingRule } from './locale-strings.js';
 import { localeKeyExistsRule, localeKeyUnusedRule, noHardcodedStringsRule } from './locale-enforce.js';
 import { finding, type DemoStore, type Finding, type Rule, type ThemeContext } from '../types.js';
@@ -411,9 +412,9 @@ export const sdkBoundaryRule: Rule = {
       // `npm create @usequeek/theme`.
       const root = resolve(context.dir);
       for (const spec of moduleSpecifiers(source)) {
-        if (spec === LIQUID_ENTRY_IMPORT && where === 'liquid.ts') {
+        if (spec === LIQUID_ENTRY_IMPORT && where === 'liquid.ts' && isFirstParty(context)) {
           // The one app import a Queek-made Liquid theme makes: its repo entry wraps itself in the Liquid adapter.
-          // Exact file, exact import; any other app import is still rejected.
+          // Exact file, exact import, and only when Queek's own pipeline marked the theme first-party.
           continue;
         }
         if (spec.startsWith('@/')) {

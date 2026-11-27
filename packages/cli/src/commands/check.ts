@@ -40,7 +40,6 @@ With --init, writes a starter ${CONFIG_FILE_NAME} in the project instead of chec
     format: Flags.string({ summary: 'Output format.', options: ['stylish', 'json', 'github-actions'], default: 'stylish', env: 'QUEEK_THEME_FORMAT' }),
     'fail-level': Flags.string({ summary: 'Lowest level that makes the command exit 1.', options: ['error', 'warning'], default: 'error' }),
     quiet: Flags.boolean({ summary: 'Report errors only.', default: false }),
-    'first-party': Flags.boolean({ summary: "For Queek's own themes: skip the interim ban on browser scripts in Liquid themes. Queek's submission check decides this itself and ignores the flag.", default: false }),
     init: Flags.boolean({ summary: `Write a starter ${CONFIG_FILE_NAME} in the project and exit.`, default: false }),
     ...vocabularyFlags,
   };
@@ -73,7 +72,7 @@ With --init, writes a starter ${CONFIG_FILE_NAME} in the project instead of chec
     let result: CheckResult;
     try {
       const vocabulary = await resolveCommandVocabulary(flags, (line) => this.logToStderr(line));
-      result = await checkTheme(project.themeDir, { vocabulary, profile: (rule, ms) => timings.push([rule, ms]), env: flags['first-party'] ? { firstParty: true } : undefined });
+      result = await checkTheme(project.themeDir, { vocabulary, profile: (rule, ms) => timings.push([rule, ms]) });
     } catch (error) {
       this.error((error as Error).message, { exit: 2 });
     }

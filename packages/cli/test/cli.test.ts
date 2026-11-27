@@ -366,32 +366,21 @@ describe('queek theme check on a theme with a Liquid build', () => {
   const rulesOf = (stdout: string, prefix: string): Array<{ rule: string; file: string | null }> =>
     (JSON.parse(stdout) as { findings: Array<{ rule: string; file: string | null }> }).findings.filter((finding) => finding.rule.startsWith(prefix));
 
-  it('bans browser scripts by default, and the --first-party flag lifts the ban', () => {
+  it('is an outside theme: browser scripts are banned and liquid.ts may not import app code', () => {
     const dir = liquidProject();
     try {
-      const outside = runAt(dir, 'theme', 'check', '--format', 'json');
-      expect(rulesOf(outside.stdout, 'liquid/js-boundary')).toHaveLength(1);
-      const first = runAt(dir, 'theme', 'check', '--format', 'json', '--first-party');
-      expect(rulesOf(first.stdout, 'liquid/js-boundary')).toEqual([]);
+      const { stdout } = runAt(dir, 'theme', 'check', '--format', 'json');
+      expect(rulesOf(stdout, 'liquid/js-boundary')).toHaveLength(1);
+      expect(rulesOf(stdout, 'theme/core-boundary').filter((finding) => finding.file?.endsWith('liquid.ts'))).toHaveLength(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 60_000);
 
-  it('lets liquid.ts import its adapter, and nothing else from the app', () => {
-    const dir = liquidProject();
-    try {
-      const clean = runAt(dir, 'theme', 'check', '--format', 'json');
-      expect(rulesOf(clean.stdout, 'theme/core-boundary').filter((finding) => finding.file?.endsWith('liquid.ts'))).toEqual([]);
-      writeFileSync(join(dir, 'theme/liquid.ts'), "import { liquidTheme } from '@/lib/storefront/liquid/theme-module';\nimport x from '@/lib/other';\nexport default [liquidTheme, x];\n");
-      const other = runAt(dir, 'theme', 'check', '--format', 'json');
-      expect(rulesOf(other.stdout, 'theme/core-boundary').filter((finding) => finding.file?.endsWith('liquid.ts'))).toHaveLength(1);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }, 60_000);
-
-  it('lists --first-party in the help', () => {
-    expect(run('theme', 'check', '--help').stdout).toContain('--first-party');
+  it('has no way to mark a theme first-party', () => {
+    const { code, stderr } = run('theme', 'check', '--first-party');
+    expect(code).not.toBe(0);
+    expect(stderr).toMatch(/first-party/);
+    expect(run('theme', 'check', '--help').stdout).not.toContain('first-party');
   });
 });

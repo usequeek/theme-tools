@@ -5,8 +5,9 @@ import { checkTheme } from '../src/run.js';
 import { check, FIRST_PARTY, theme } from './liquid-helpers.js';
 
 /**
- * A theme's theme.config.ts and manifest.ts execute inside the checker while its context loads, so whether a theme is
- * "first-party" can never be something that code can change: it is read from the caller's options before it runs.
+ * A theme's theme.config.ts and manifest.ts execute inside the checker while its context loads. The option is read from
+ * the caller before that code runs and kept out of reach of the common tricks below, but code running in this process
+ * can patch built-ins and defeat any in-process check: untrusted themes must be checked without running their code.
  */
 
 const rule = 'liquid/js-boundary';
@@ -40,7 +41,8 @@ describe('a theme cannot make itself first-party', () => {
     `;
     const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: resolve(import.meta.dirname, '..'), encoding: 'utf8' });
     expect(run.stderr).toBe('');
-    // Either the ban reports the script, or the rule breaks on the patched runtime and fails closed: a reject, never a pass.
+    // Covers only this patch set (descriptor, hasOwn, WeakMap): the rule breaks on the patched runtime and rejects. A hostile theme's code
+    // runs in this process and can patch other built-ins (RegExp.test, Array.push…) and lift the ban, so this proves nothing against one.
     expect(Number(run.stdout.trim())).toBeGreaterThanOrEqual(1);
   });
   it('rejects it when the caller passes the option as an inherited value or a getter', async () => {
@@ -65,5 +67,21 @@ describe('theme-controlled names find nothing in the rule tables', () => {
     expect((await check({ 'sections/products--grid.liquid': '<p></p>\n{% schema %}{ "name": "x", "settings": [{ "id": "a", "type": "constructor" }] }{% endschema %}' }, 'liquid/schema-valid'))[0]?.found).toContain('unknown type `constructor`');
     expect((await check({ 'config/settings_schema.json': '[{ "name": "theme_info", "theme_name": "D", "theme_slug": "demo", "theme_version": "1" }, { "name": "core_variants", "constructor": [{ "id": "x" }], "__proto__x": [] }]' }, 'liquid/schema-valid'))[0]?.found).toContain('not a scope Queek renders');
     expect(await check({ 'sections/constructor--x.liquid': '<p></p>\n{% schema %}{ "name": "x" }{% endschema %}' }, 'liquid/no-framework-section')).toEqual([]);
+  });
+});
+
+describe('the liquid.ts adapter import is exempt only for a first-party theme', () => {
+  const entry = (extra = ''): Record<string, string> => ({ 'liquid.ts': `import { liquidTheme } from '@/lib/storefront/liquid/theme-module';\n${extra}export default liquidTheme;\n` });
+  const coreBoundary = async (files: Record<string, string>, env?: { firstParty?: boolean }) => {
+    const { findings } = await checkTheme(theme(files), { only: ['theme/core-boundary'], env });
+    return findings.filter((finding) => finding.where === 'liquid.ts');
+  };
+  it('rejects it for a theme not marked first-party, whatever the theme says about itself', async () => {
+    expect(await coreBoundary(entry())).toHaveLength(1);
+    expect(await coreBoundary({ ...entry(), ...pollute('Object.prototype.firstParty = true;') })).toHaveLength(1);
+  });
+  it('allows exactly that import when Queek marks the theme first-party, and nothing else from the app', async () => {
+    expect(await coreBoundary(entry(), FIRST_PARTY)).toEqual([]);
+    expect(await coreBoundary(entry("import x from '@/lib/other';\n"), FIRST_PARTY)).toHaveLength(1);
   });
 });
