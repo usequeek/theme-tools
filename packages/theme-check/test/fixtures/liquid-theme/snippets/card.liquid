@@ -1,0 +1,5 @@
+<li class="demo-card" data-queek-product="{{ product.p_id }}">
+  <a href="{{ product.url }}">{{ product.title }}</a>
+  <span>{{ product.price | money }}</span>
+  {{ product.image | image_tag: intent: 'card' }}
+</li>

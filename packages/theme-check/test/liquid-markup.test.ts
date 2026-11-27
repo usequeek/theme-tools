@@ -1,0 +1,306 @@
+import { describe, expect, it } from 'vitest';
+import { LIQUID_RULES } from '../src/rules/liquid.js';
+import { RULES } from '../src/run.js';
+import { checkTheme } from '../src/run.js';
+import { check, errors, found, LIQUID_IDS, theme, toCrlf, warnings } from './liquid-helpers.js';
+
+const section = (body: string, schema = '{ "name": "Test", "settings": [] }'): string => `${body}\n\n{% schema %}\n${schema}\n{% endschema %}\n`;
+
+describe('the fixture theme', () => {
+  it('passes every liquid rule with no finding', async () => {
+    expect(await check()).toEqual([]);
+  });
+
+  it('is part of the rule list a developer and the submission check both run', () => {
+    for (const rule of LIQUID_RULES) expect(RULES).toContain(rule);
+    expect(new Set(LIQUID_RULES.map((rule) => rule.id)).size).toBe(LIQUID_RULES.length);
+  });
+
+  it('passes the same with Windows line endings in every file', async () => {
+    const dir = theme();
+    toCrlf(dir);
+    const { findings } = await checkTheme(dir, { only: LIQUID_IDS });
+    expect(findings).toEqual([]);
+  });
+
+  it('reports a file the way the rest of the checker does, with / on every OS and the line', async () => {
+    const [finding] = await check({ 'snippets/card.liquid': '<p>\n</p>\n<div data-x="{{ x | json }}"></div>' }, 'liquid/json-in-attribute');
+    expect(finding?.where).toMatch(/snippets\/card\.liquid:3$/);
+  });
+
+  it('every finding names its file and links the rule\'s docs', async () => {
+    const findings = await check({ 'layout/theme.liquid': '<div>{{ content_for_layout }}</div><p>x</p>' });
+    expect(findings.length).toBeGreaterThan(0);
+    for (const finding of findings) {
+      expect(finding.where).toMatch(/^[^:]+\.liquid/);
+      expect(finding.docs).toBe(`https://github.com/usequeek/theme-tools/blob/main/packages/theme-check/README.md#${finding.rule.replace('/', '')}`);
+      expect(finding.fix.length).toBeGreaterThan(10);
+    }
+  });
+});
+
+describe('a theme with no Liquid files', () => {
+  it('draws no liquid finding', async () => {
+    const findings = await check({
+      'layout/theme.liquid': null, 'sections/header--minimal.liquid': null, 'sections/footer--minimal.liquid': null, 'sections/products--grid.liquid': null,
+      'sections/cart-drawer.liquid': null, 'sections/cart-items.liquid': null, 'sections/predictive-search.liquid': null, 'snippets/card.liquid': null,
+      'templates/index.liquid': null, 'templates/product.liquid': null, 'templates/cart.liquid': null,
+    });
+    expect(findings).toEqual([]);
+  });
+});
+
+describe('liquid/layout-single-root', () => {
+  const rule = 'liquid/layout-single-root';
+  it('passes one root with the theme class around content_for_layout, and conditional attributes', async () => {
+    expect(await check({ 'layout/theme.liquid': '{%- assign x = 1 -%}\n<div class="theme-demo a" id="r" data-x{% if x %} data-y="1"{% endif %}>{{ content_for_layout }}</div>\n' }, rule)).toEqual([]);
+  });
+  it('flags two roots, content outside the root, and a missing content_for_layout', async () => {
+    expect(found(await check({ 'layout/theme.liquid': '<div class="theme-demo">{{ content_for_layout }}</div><div></div>' }, rule))).toEqual(['the layout has 2 top-level elements; it must have exactly one']);
+    expect(found(await check({ 'layout/theme.liquid': '<div class="theme-demo">{{ content_for_layout }}</div>text' }, rule))).toEqual(['there is content outside the root element; the adapter keeps only the root']);
+    expect(found(await check({ 'layout/theme.liquid': '<div class="theme-demo"></div>' }, rule))).toEqual(['the layout never prints `{{ content_for_layout }}`']);
+    expect(found(await check({ 'layout/theme.liquid': '<div class="theme-demo">{{ content_for_layout }}{{ content_for_layout }}</div>' }, rule))).toEqual(['`{{ content_for_layout }}` is printed more than once']);
+  });
+  it('flags a root that is the document, lacks the theme class, or carries attributes that are dropped', async () => {
+    expect(found(await check({ 'layout/theme.liquid': '<body class="theme-demo">{{ content_for_layout }}</body>' }, rule))[0]).toContain('`<body>` cannot be the root');
+    expect(found(await check({ 'layout/theme.liquid': '<div class="other">{{ content_for_layout }}</div>' }, rule))).toEqual(['the root has no `theme-demo` class, so no scoped theme CSS can match']);
+    expect(found(await check({ 'layout/theme.liquid': '<div class="theme-demo" style="color:red" aria-label="x">{{ content_for_layout }}</div>' }, rule))).toHaveLength(2);
+  });
+  it('flags a theme with Liquid but no layout', async () => {
+    expect(found(await check({ 'layout/theme.liquid': null }, rule))).toEqual(['the theme has Liquid files but no `layout/theme.liquid`']);
+  });
+});
+
+describe('liquid/json-in-attribute', () => {
+  const rule = 'liquid/json-in-attribute';
+  it('flags json in a double-quoted or unquoted attribute, and in plain markup', async () => {
+    expect(await check({ 'snippets/card.liquid': '<div data-x="{{ x | json }}"></div>' }, rule)).toHaveLength(1);
+    expect(await check({ 'snippets/card.liquid': '<div data-x={{ x | json }}></div>' }, rule)).toHaveLength(1);
+    expect(await check({ 'snippets/card.liquid': '<p>{{ x | json }}</p>' }, rule)).toHaveLength(1);
+  });
+  it('passes the safe forms: a script element, a single-quoted attribute, or `| json | escape`', async () => {
+    expect(await check({ 'snippets/card.liquid': '<script type="application/json">{{ x | json }}</script>' }, rule)).toEqual([]);
+    expect(await check({ 'snippets/card.liquid': "<div data-x='{{ x | json }}'></div>" }, rule)).toEqual([]);
+    expect(await check({ 'snippets/card.liquid': '<div data-x="{{ x | json | escape }}"></div>' }, rule)).toEqual([]);
+    expect(await check({ 'snippets/card.liquid': '<div data-x="{{ x | json | h }}"></div>' }, rule)).toEqual([]);
+  });
+  it('follows a variable assigned or captured from json to where it is printed', async () => {
+    expect(await check({ 'snippets/card.liquid': '{% assign j = x | json %}<div data-x="{{ j }}"></div>' }, rule)).toHaveLength(1);
+    expect(await check({ 'snippets/card.liquid': '{% capture j %}{"a":{{ x | json }}}{% endcapture %}<div data-x="{{ j }}"></div>' }, rule)).toHaveLength(1);
+    expect(await check({ 'snippets/card.liquid': '{% capture j %}{"a":{{ x | json }}}{% endcapture %}<script type="application/json">{{ j }}</script>' }, rule)).toEqual([]);
+    // Only the first character of the JSON is kept here (a type sniff), which is safe to print.
+    expect(await check({ 'snippets/card.liquid': '{% assign kind = line | json | slice: 0 %}<div data-k="{{ kind }}"></div>' }, rule)).toEqual([]);
+  });
+  it('reads inside an inline svg too', async () => {
+    expect(await check({ 'snippets/card.liquid': '<svg><path d="{{ d | json }}"/></svg>' }, rule)).toHaveLength(1);
+  });
+});
+
+describe('liquid/no-inline-script', () => {
+  const rule = 'liquid/no-inline-script';
+  it('flags a script, a handler, srcdoc and a javascript: link', async () => {
+    expect(await check({ 'snippets/card.liquid': '<script>alert(1)</script>' }, rule)).toHaveLength(1);
+    expect(await check({ 'snippets/card.liquid': '<script src="{{ \'a.js\' | asset_url }}"></script>' }, rule)).toHaveLength(1);
+    expect(await check({ 'snippets/card.liquid': '<button onclick="go()">x</button>' }, rule)).toHaveLength(1);
+    expect(await check({ 'snippets/card.liquid': '<iframe srcdoc="<p>x</p>"></iframe>' }, rule)).toHaveLength(1);
+    expect(await check({ 'snippets/card.liquid': '<a href=" JavaScript:alert(1)">x</a>' }, rule)).toHaveLength(1);
+  });
+  it('flags a handler inside an inline svg', async () => {
+    expect(await check({ 'snippets/card.liquid': '<svg><g onload="x()"></g></svg>' }, rule)).toHaveLength(1);
+  });
+  it('passes JSON data scripts and ordinary attributes', async () => {
+    expect(await check({ 'snippets/card.liquid': '<script type="application/json" data-queek-json>{{ x | json }}</script><a href="/shop" data-onboard="1">x</a>' }, rule)).toEqual([]);
+  });
+});
+
+describe('liquid/no-raw-text-in-foreign', () => {
+  const rule = 'liquid/no-raw-text-in-foreign';
+  it('flags raw-text elements inside svg, math and noscript', async () => {
+    expect(await check({ 'snippets/card.liquid': '<svg><style>a{}</style></svg>' }, rule)).toHaveLength(1);
+    expect(await check({ 'snippets/card.liquid': '<svg><title>Logo</title></svg>' }, rule)).toHaveLength(1);
+    expect(await check({ 'snippets/card.liquid': '<math><script>x</script></math>' }, rule)).toHaveLength(1);
+    expect(await check({ 'snippets/card.liquid': '<noscript><noscript>x</noscript></noscript>' }, rule)).toHaveLength(1);
+    expect(await check({ 'snippets/card.liquid': '<noscript><iframe src="/x"></iframe></noscript>' }, rule)).toHaveLength(1);
+  });
+  it('flags </noscript in an attribute inside noscript', async () => {
+    expect(await check({ 'snippets/card.liquid': '<noscript><img alt="</noscript><b>"></noscript>' }, rule)).toHaveLength(1);
+  });
+  it('passes the same elements outside those parents, and a plain noscript', async () => {
+    expect(await check({ 'snippets/card.liquid': '<style>a{}</style><title>x</title><noscript><img src="/a.gif" alt=""></noscript><svg><path d="M0 0"/></svg>' }, rule)).toEqual([]);
+  });
+});
+
+describe('liquid/island-known', () => {
+  const rule = 'liquid/island-known';
+  it('passes known islands with the arguments they read', async () => {
+    expect(await check({ 'snippets/card.liquid': "{% island 'language-switcher', variant: 'menu', class_name: 'x' %}{% island 'blog-related', heading: title %}" }, rule)).toEqual([]);
+  });
+  it('flags an unknown island and suggests the nearest', async () => {
+    const [finding] = await check({ 'snippets/card.liquid': "{% island 'powerd-by' %}" }, rule);
+    expect(finding?.severity).toBe('reject');
+    expect(finding?.fix).toContain('`powered-by`');
+  });
+  it('flags a name that is not a quoted string, and a non-scalar argument', async () => {
+    expect(await check({ 'snippets/card.liquid': '{% island name %}' }, rule)).toHaveLength(1);
+    expect(found(await check({ 'snippets/card.liquid': "{% island 'add-to-cart', product: product.p_id | append: 'x' %}" }, rule))[0]).toContain('is not a scalar');
+  });
+  it('flags a missing required argument, and warns about a dropped or planned one', async () => {
+    expect(found(await check({ 'snippets/card.liquid': "{% island 'product-metafields' %}" }, rule))).toEqual(['the `product-metafields` island needs `product:`; without it nothing is drawn']);
+    expect(warnings(await check({ 'snippets/card.liquid': "{% island 'powered-by', color: 'red' %}" }, rule))).toHaveLength(1);
+    expect(warnings(await check({ 'snippets/card.liquid': "{% island 'quantity', product: product.p_id %}" }, rule))).toHaveLength(1);
+  });
+});
+
+describe('liquid/island-placement', () => {
+  const rule = 'liquid/island-placement';
+  it.each(['p', 'a', 'button', 'label', 'h2', 'td', 'select'])('flags an island inside <%s>', async (tag) => {
+    expect(await check({ 'snippets/card.liquid': `<${tag}>{% if x %}{% island 'powered-by' %}{% endif %}</${tag}>` }, rule)).toHaveLength(1);
+  });
+  it('passes an island in a div, even beside a paragraph', async () => {
+    expect(await check({ 'snippets/card.liquid': "<p>x</p><div>{% island 'powered-by' %}</div>" }, rule)).toEqual([]);
+  });
+});
+
+describe('liquid/unsupported-tag-filter', () => {
+  const rule = 'liquid/unsupported-tag-filter';
+  it.each([
+    ["{% include 'card' %}", 'include'], ["{% section 'x' %}", 'section'], ['{% form "cart" %}{% endform %}', 'form'],
+    ['{% paginate a by 3 %}{% endpaginate %}', 'paginate'], ['{% javascript %}x{% endjavascript %}', 'javascript'], ['{% style %}a{}{% endstyle %}', 'style'],
+    ['{% stylesheet %}a{}{% endstylesheet %}', 'stylesheet'], ['{% sections "header" %}', 'sections'],
+  ])('flags %s', async (source, tag) => {
+    const findings = await check({ 'snippets/card.liquid': source }, rule);
+    expect(found(findings).some((message) => message.startsWith(`\`{% ${tag} %}\``))).toBe(true);
+  });
+  it('flags a filter the renderer does not have, with a replacement where one exists', async () => {
+    const [img, shift, colour] = await Promise.all([
+      check({ 'snippets/card.liquid': '{{ a | img_url: "x" }}' }, rule),
+      check({ 'snippets/card.liquid': "{{ a | split: ' ' | shift }}" }, rule),
+      check({ 'snippets/card.liquid': '{{ a | color_to_rgb }}' }, rule),
+    ]);
+    expect(img[0]?.fix).toContain('image_url');
+    expect(shift[0]?.found).toContain('`| shift`');
+    expect(colour[0]?.fix).toContain('color_*');
+  });
+  it('passes the standard and Queek filters, `liquid` blocks and comments', async () => {
+    const source = "{% liquid\n assign a = b | strip | t\n echo a | money\n%}{% comment %}x{% endcomment %}{{ c | image_tag: intent: 'card' | escape }}{% cycle 'a', 'b' %}";
+    expect(await check({ 'snippets/card.liquid': source }, rule)).toEqual([]);
+  });
+});
+
+describe('liquid/syntax-error', () => {
+  const rule = 'liquid/syntax-error';
+  it('flags an unclosed tag, mismatched HTML, and names the line', async () => {
+    const [open] = await check({ 'snippets/card.liquid': '<div>\n{% if x %}\n</div>' }, rule);
+    expect(open?.severity).toBe('reject');
+    expect(open?.where).toContain('snippets/card.liquid:');
+    expect(await check({ 'snippets/card.liquid': '<div>{% if a %}</div>{% endif %}' }, rule)).toHaveLength(1);
+  });
+  it('flags arguments the renderer cannot read: a filter in render arguments, chained comparisons', async () => {
+    const [render] = await check({ 'snippets/card.liquid': "{% render 'card', a: b | t %}" }, rule);
+    expect(render?.fix).toContain('assign');
+    const [condition] = await check({ 'snippets/card.liquid': "{% if a contains 'x' == false and b %}y{% endif %}" }, rule);
+    expect(condition?.fix).toContain('nest');
+  });
+  it('passes an element opened and closed in separate conditions, and break/continue/island', async () => {
+    expect(await check({ 'snippets/card.liquid': "{% if a %}<div>{% endif %}x{% if a %}</div>{% endif %}{% for i in l %}{% break %}{% endfor %}{% island 'powered-by' %}" }, rule)).toEqual([]);
+  });
+});
+
+describe('liquid/reserved-word', () => {
+  const rule = 'liquid/reserved-word';
+  it.each([
+    ['{% assign empty = 1 %}', 'assigns'], ['{% capture blank %}x{% endcapture %}', 'captures into'], ['{% for nil in l %}{% endfor %}', 'loops with'],
+    ["{% render 'card', empty: true %}", 'passes an argument named'],
+  ])('flags %s', async (source, how) => {
+    expect(found(await check({ 'snippets/card.liquid': source }, rule))[0]).toContain(how);
+  });
+  it('passes ordinary names, and a comparison with the word', async () => {
+    expect(await check({ 'snippets/card.liquid': "{% assign is_empty = 1 %}{% if items == empty %}x{% endif %}{% render 'card', hollow: true %}" }, rule)).toEqual([]);
+  });
+});
+
+describe('liquid/reserved-attribute', () => {
+  const rule = 'liquid/reserved-attribute';
+  it('flags data-qk-* in plain markup, in a conditional attribute and in an inline svg', async () => {
+    expect(await check({ 'snippets/card.liquid': '<div data-qk-h="1"></div>' }, rule)).toHaveLength(1);
+    expect(await check({ 'snippets/card.liquid': '<div {% if a %}data-qk-path{% endif %}></div>' }, rule)).toHaveLength(1);
+    expect(await check({ 'snippets/card.liquid': '<svg><g data-qk-section="x"/></svg>' }, rule)).toHaveLength(1);
+  });
+  it('passes data-queek-* bindings and a theme\'s own prefix', async () => {
+    expect(await check({ 'snippets/card.liquid': '<button data-queek-action="open-cart" data-demo-qk="1" data-q-k="2">x</button>' }, rule)).toEqual([]);
+  });
+});
+
+describe('liquid/missing-snippet and liquid/missing-asset', () => {
+  it('flags a render of a snippet that does not exist, and a render by variable', async () => {
+    expect(found(await check({ 'templates/index.liquid': "{% render 'nope' %}" }, 'liquid/missing-snippet'))).toEqual(['`snippets/nope.liquid` does not exist, so the page fails to render']);
+    expect(await check({ 'templates/index.liquid': '{% render name %}' }, 'liquid/missing-snippet')).toHaveLength(1);
+    expect(await check({ 'templates/index.liquid': "{% render 'card', product: p %}" }, 'liquid/missing-snippet')).toEqual([]);
+  });
+  it('flags an asset_url for a file that is not in assets/', async () => {
+    expect(found(await check({ 'snippets/card.liquid': "<link rel='x' href=\"{{ 'nope.css' | asset_url }}\">" }, 'liquid/missing-asset'))).toEqual(['`assets/nope.css` does not exist, so its URL answers 404']);
+    expect(await check({ 'snippets/card.liquid': "<link rel='x' href=\"{{ 'theme.css' | asset_url }}\">" }, 'liquid/missing-asset')).toEqual([]);
+  });
+});
+
+describe('liquid/announcement-class', () => {
+  const rule = 'liquid/announcement-class';
+  it('flags a header that draws the announcement with no announcement class', async () => {
+    expect(await check({ 'sections/header--minimal.liquid': section('<header class="bar">{{ header.announcement.messages | first }}</header>') }, rule)).toHaveLength(1);
+  });
+  it('passes a class containing the word, a snippet that carries it, and a header with no announcement', async () => {
+    expect(await check({}, rule)).toEqual([]);
+    expect(await check({ 'sections/header--minimal.liquid': section("{% render 'bar' %}"), 'snippets/bar.liquid': '<div class="x-announcement">{{ header.announcement.messages | first }}</div>' }, rule)).toEqual([]);
+    expect(await check({ 'sections/header--minimal.liquid': section('<header></header>') }, rule)).toEqual([]);
+  });
+  it('also follows settings.header.announcement', async () => {
+    expect(await check({ 'sections/header--minimal.liquid': section('<p>{{ settings.header.announcement.enabled }}</p>') }, rule)).toHaveLength(1);
+  });
+});
+
+describe('liquid/product-marker', () => {
+  const rule = 'liquid/product-marker';
+  it('flags a products section that never emits data-queek-product', async () => {
+    expect(await check({ 'snippets/card.liquid': '<li>{{ product.title }}</li>' }, rule)).toHaveLength(1);
+  });
+  it('passes the marker in the section itself or in a snippet it renders', async () => {
+    expect(await check({}, rule)).toEqual([]);
+    expect(await check({ 'sections/products--grid.liquid': section('<li data-queek-product="{{ p.p_id }}"></li>', '{ "name": "Grid", "default": true, "settings": [] }') }, rule)).toEqual([]);
+  });
+});
+
+describe('size, depth and complexity', () => {
+  it('flags a layout, section or snippet over 256 KB, not counting its schema', async () => {
+    expect(await check({ 'snippets/card.liquid': `<p>${'x'.repeat(257 * 1024)}</p>` }, 'liquid/max-file-size')).toHaveLength(1);
+    expect(await check({ 'snippets/card.liquid': `<p>x</p>{% schema %}${' '.repeat(300 * 1024)}{% endschema %}` }, 'liquid/max-file-size')).toEqual([]);
+  });
+  it('warns on control flow nested more than 10 deep, once', async () => {
+    const deep = (n: number): string => '{% if a %}'.repeat(n) + 'x' + '{% endif %}'.repeat(n);
+    expect(warnings(await check({ 'snippets/card.liquid': deep(11) }, 'liquid/nesting-depth'))).toHaveLength(1);
+    expect(await check({ 'snippets/card.liquid': deep(10) }, 'liquid/nesting-depth')).toEqual([]);
+  });
+  it('warns on a file whose branches and loops score over 120', async () => {
+    expect(warnings(await check({ 'snippets/card.liquid': '{% if a %}x{% endif %}'.repeat(121) }, 'liquid/complexity'))).toHaveLength(1);
+    expect(await check({ 'snippets/card.liquid': '{% if a %}x{% endif %}'.repeat(119) }, 'liquid/complexity')).toEqual([]);
+  });
+});
+
+describe('remote assets and image dimensions (warnings)', () => {
+  it('warns on an image, script or stylesheet loaded from another host', async () => {
+    const findings = await check({ 'snippets/card.liquid': '<img src="https://cdn.example.com/a.jpg" width="1" height="1" alt=""><link rel="stylesheet" href="//x.test/a.css"><video src="http://x.test/v.mp4"></video>' }, 'liquid/remote-asset');
+    expect(warnings(findings)).toHaveLength(3);
+    expect(await check({ 'snippets/card.liquid': '<a href="https://example.com">x</a><link rel="icon" href="https://x.test/i.png"><img src="{{ a }}" width="1" height="1" alt="">' }, 'liquid/remote-asset')).toEqual([]);
+  });
+  it('warns on an <img> with no width and height', async () => {
+    expect(warnings(await check({ 'snippets/card.liquid': '<img src="{{ a }}" alt="">' }, 'liquid/img-width-and-height'))).toHaveLength(1);
+    expect(await check({ 'snippets/card.liquid': '<img src="{{ a }}" width="4" height="3" alt="">' }, 'liquid/img-width-and-height')).toEqual([]);
+  });
+});
+
+describe('errors versus warnings', () => {
+  it('the warning-only rules never reject, so a project may turn them off', async () => {
+    const findings = await check({ 'snippets/extra.liquid': '<img src="{{ a }}" alt="">' });
+    expect(errors(findings)).toEqual([]);
+    expect(warnings(findings).map((finding) => finding.rule)).toEqual(['liquid/img-width-and-height']);
+  });
+});

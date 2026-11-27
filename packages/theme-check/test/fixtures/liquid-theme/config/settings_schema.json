@@ -1,0 +1,8 @@
+[
+  { "name": "theme_info", "theme_name": "Demo", "theme_slug": "demo", "theme_version": "1.0.0", "description": "A small theme for tests" },
+  {
+    "name": "core_variants",
+    "content": [{ "id": "default", "name": "Rich text", "default": true, "settings": [{ "id": "markdown", "type": "markdown" }], "editable": ["type"] }],
+    "subscribe": [{ "id": "inline", "name": "Inline", "default": true, "settings": [] }]
+  }
+]

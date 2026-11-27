@@ -28,8 +28,11 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@shopify/liquid-html-parser": "~2.12.2",
     "jiti": "^2.7.0",
     "picomatch": "^4.0.7",
+    "postcss": "^8.5.28",
+    "postcss-selector-parser": "^7.2.1",
     "typescript": "~6.0.3",
     "yaml": "^2.9.1"
   },

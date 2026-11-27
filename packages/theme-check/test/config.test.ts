@@ -10,9 +10,11 @@ import {
   loadProjectConfig,
   renderInitConfig,
   warningRuleIds,
+  RULES,
   type Finding,
   type ProjectConfig,
 } from '../src/index.js';
+import { LIQUID_RULES, LIQUID_WARNING_RULE_IDS } from '../src/rules/liquid.js';
 
 const FIXTURE = resolve(import.meta.dirname, '../../../fixtures/starter/theme');
 
@@ -159,7 +161,17 @@ describe('warningRuleIds and renderInitConfig', () => {
       'theme/locale-key-exists',
       'theme/locale-key-unused',
       'theme/no-hardcoded-strings',
+      ...LIQUID_RULES.map((rule) => rule.id).filter((id) => LIQUID_WARNING_RULE_IDS.includes(id)),
     ]);
+  });
+
+  it('names the liquid rules that can warn, each a real rule, and no reject-only one', () => {
+    expect([...LIQUID_WARNING_RULE_IDS].sort()).toEqual([
+      'liquid/asset-size', 'liquid/cart-change-loop', 'liquid/complexity', 'liquid/img-width-and-height', 'liquid/island-known', 'liquid/js-boundary',
+      'liquid/logical-properties', 'liquid/nesting-depth', 'liquid/page-kind-templates', 'liquid/remote-asset', 'liquid/schema-valid',
+    ]);
+    const ids = new Set(RULES.map((rule) => rule.id));
+    for (const id of LIQUID_WARNING_RULE_IDS) expect(ids.has(id)).toBe(true);
   });
 
   it('matches every warn-capable rule id in src/rules', () => {
@@ -171,7 +183,8 @@ describe('warningRuleIds and renderInitConfig', () => {
         if (match[2]?.includes('warn')) ids.add(match[1] as string);
       }
     }
-    expect([...ids].sort()).toEqual([...warningRuleIds()].sort());
+    // The liquid rules report through `at()` with a severity chosen per finding; their list is asserted above.
+    expect([...ids].sort()).toEqual(warningRuleIds().filter((id) => !id.startsWith('liquid/')).sort());
     expect(warningRuleIds().length).toBeGreaterThanOrEqual(3);
   });
 

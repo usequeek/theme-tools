@@ -1,0 +1,353 @@
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+import { toLiquidHtmlAST } from '@shopify/liquid-html-parser';
+import { finding, type Finding, type Severity, type ThemeContext } from '../types.js';
+import { FIRST_PARTY_AUTHOR } from './registry.js';
+
+/** The public description of every `liquid/*` rule; each finding links to its heading. */
+export const LIQUID_DOCS = 'https://github.com/usequeek/theme-tools/blob/main/packages/theme-check/README.md';
+
+/** A parser node. The parser's own types are a large union; the rules only read `type` and a few named fields. */
+export interface Node {
+  type: string;
+  [key: string]: any; // eslint-disable-line @typescript-eslint/no-explicit-any
+}
+
+export type LiquidDir = 'layout' | 'sections' | 'snippets' | 'templates';
+const LIQUID_DIRS: readonly LiquidDir[] = ['layout', 'sections', 'snippets', 'templates'];
+
+export interface LiquidFile {
+  /** Relative to the theme, `/` on every OS: `sections/header--minimal.liquid`. */
+  path: string;
+  dir: LiquidDir;
+  /** File name without `.liquid`. */
+  name: string;
+  source: string;
+  /** Null when the file does not parse (see `error`). */
+  ast: Node | null;
+  error: { message: string; line: number } | null;
+}
+
+export interface AssetFile {
+  path: string;
+  source: string;
+}
+
+export interface LiquidTheme {
+  /** True when the folder holds any Liquid. Every `liquid/*` rule is silent on a theme that does not. */
+  present: boolean;
+  slug: string;
+  /** `theme.config.ts`'s `author`, lowercased; null when unknown. */
+  author: string | null;
+  files: LiquidFile[];
+  byPath: Map<string, LiquidFile>;
+  /** The theme's own CSS: what its `liquid.ts` entry imports, else `assets/**`. */
+  css: AssetFile[];
+  /** Browser scripts: `assets/**` `.js` and `.mjs`. */
+  scripts: AssetFile[];
+  /** Absolute path of the theme (for existence checks). */
+  dir: string;
+}
+
+const SKIP_KEYS = new Set(['position', 'blockStartPosition', 'blockEndPosition', 'source', 'attributePosition', 'markupPosition']);
+
+const cache = new WeakMap<ThemeContext, LiquidTheme>();
+
+/** The entries of a folder, without hidden files (editors and archivers leave `._name` copies behind). */
+function list(dir: string): string[] {
+  try {
+    return readdirSync(dir).filter((name) => !name.startsWith('.'));
+  } catch {
+    return [];
+  }
+}
+
+function listAll(root: string, accept: (name: string) => boolean, base = root): string[] {
+  const found: string[] = [];
+  for (const name of list(root)) {
+    const full = join(root, name);
+    try {
+      if (statSync(full).isDirectory()) found.push(...listAll(full, accept, base));
+      else if (accept(name)) found.push(relative(base, full).replace(/\\/g, '/'));
+    } catch {
+      // an unreadable entry is not a theme file
+    }
+  }
+  return found.sort();
+}
+
+/** Move every position under `node` by `by` characters, so a fragment parsed alone reports offsets in its file. */
+function shift(node: unknown, by: number): void {
+  if (Array.isArray(node)) {
+    for (const item of node) shift(item, by);
+    return;
+  }
+  if (!node || typeof node !== 'object') return;
+  for (const [name, value] of Object.entries(node as Record<string, unknown>)) {
+    if (value && typeof value === 'object') {
+      const range = value as { start?: unknown; end?: unknown };
+      if (typeof range.start === 'number' && typeof range.end === 'number') {
+        range.start += by;
+        range.end += by;
+      } else if (name !== 'source') shift(value, by);
+    }
+  }
+}
+
+/**
+ * The parser keeps an inline `<svg>`'s content as one run of text, so the markup inside it (attributes, handlers,
+ * links) would be invisible to every rule. Parse that text as a fragment and hang it on the element as `parsed`.
+ */
+function expandInlineSvg(node: unknown): void {
+  if (Array.isArray(node)) {
+    for (const item of node) expandInlineSvg(item);
+    return;
+  }
+  if (!node || typeof node !== 'object') return;
+  const element = node as Node;
+  if (element.type === 'HtmlRawNode' && element.name === 'svg' && typeof element.body?.value === 'string') {
+    try {
+      const fragment = toLiquidHtmlAST(element.body.value, { mode: 'tolerant', allowUnclosedDocumentNode: true }) as unknown as Node;
+      shift(fragment, element.blockStartPosition?.end ?? 0);
+      expandInlineSvg(fragment);
+      element.parsed = fragment;
+    } catch {
+      // markup the parser cannot read inside the svg is left unexpanded
+    }
+    return;
+  }
+  for (const [name, value] of Object.entries(element)) if (value && typeof value === 'object' && !SKIP_KEYS.has(name)) expandInlineSvg(value);
+}
+
+function parse(source: string): Pick<LiquidFile, 'ast' | 'error'> {
+  try {
+    const ast = toLiquidHtmlAST(source, { mode: 'strict', allowUnclosedDocumentNode: false }) as unknown as Node;
+    expandInlineSvg(ast);
+    return { ast, error: null };
+  } catch (caught) {
+    const error = caught as Error & { loc?: { start?: { line?: number } } };
+    return { ast: null, error: { message: error.message.split('\n')[0] ?? 'the file does not parse', line: error.loc?.start?.line ?? 1 } };
+  }
+}
+
+/** `theme-<slug>`'s slug: the settings schema's `theme_info`, else what the context derived. */
+function slugOf(context: ThemeContext): string {
+  try {
+    const schema = JSON.parse(context.read('config/settings_schema.json') ?? 'null') as Array<{ name?: string; theme_slug?: unknown }> | null;
+    const info = Array.isArray(schema) ? schema.find((entry) => entry?.name === 'theme_info') : undefined;
+    if (typeof info?.theme_slug === 'string' && info.theme_slug) return info.theme_slug;
+  } catch {
+    // an unreadable settings schema is reported by liquid/schema-valid
+  }
+  return context.slug;
+}
+
+/** The CSS a Liquid build ships: the files its repo entry imports, or everything under `assets/`. */
+function cssPaths(context: ThemeContext): string[] {
+  const entry = context.read('liquid.ts');
+  if (entry !== null) {
+    const imports = [...entry.matchAll(/import\s+['"](\.[^'"]+\.css)['"]/g)].map((match) => resolve(context.dir, match[1] ?? ''));
+    return imports.filter((path) => existsSync(path)).map((path) => relative(context.dir, path).replace(/\\/g, '/'));
+  }
+  const files = listAll(join(context.dir, 'assets'), (name) => name.endsWith('.css')).map((path) => `assets/${path}`);
+  return context.exists('theme.css') ? ['theme.css', ...files] : files;
+}
+
+/** Everything the `liquid/*` rules read, parsed once per check run. */
+export function liquidTheme(context: ThemeContext): LiquidTheme {
+  const cached = cache.get(context);
+  if (cached) return cached;
+
+  const files: LiquidFile[] = [];
+  for (const dir of LIQUID_DIRS) {
+    for (const entry of list(join(context.dir, dir)).filter((name) => name.endsWith('.liquid')).sort()) {
+      const path = `${dir}/${entry}`;
+      const source = readFileSync(join(context.dir, path), 'utf8');
+      files.push({ path, dir, name: entry.replace(/\.liquid$/, ''), source, ...parse(source) });
+    }
+  }
+
+  const read = (paths: string[]): AssetFile[] => paths.map((path) => ({ path, source: readFileSync(join(context.dir, path), 'utf8') }));
+  const config = context.themeConfig as { author?: unknown } | null;
+  const theme: LiquidTheme = {
+    present: files.length > 0,
+    slug: slugOf(context),
+    author: typeof config?.author === 'string' ? config.author.trim().toLowerCase() : null,
+    files,
+    byPath: new Map(files.map((file) => [file.path, file])),
+    css: files.length > 0 ? read(cssPaths(context)) : [],
+    scripts: files.length > 0 ? read(listAll(join(context.dir, 'assets'), (name) => /\.m?js$/.test(name)).map((path) => `assets/${path}`)) : [],
+    dir: context.dir,
+  };
+  cache.set(context, theme);
+  return theme;
+}
+
+export const isFirstParty = (theme: LiquidTheme): boolean => theme.author === FIRST_PARTY_AUTHOR;
+
+/** 1-based line of a character offset. */
+export function lineOf(source: string, offset: number): number {
+  let line = 1;
+  for (let index = 0; index < offset && index < source.length; index++) if (source.charCodeAt(index) === 10) line++;
+  return line;
+}
+
+/** A finding in a theme file: `where` names the file and line, `docs` links the rule's heading. */
+export function at(
+  context: ThemeContext,
+  rule: string,
+  severity: Severity,
+  file: string,
+  line: number | null,
+  found: string,
+  fix: string,
+): Finding {
+  return finding(context, rule, severity, {
+    where: `${context.env.root}${file}${line ? `:${line}` : ''}`,
+    found,
+    fix,
+    docs: `${LIQUID_DOCS}#${rule.replace('/', '')}`,
+  });
+}
+
+/** A finding in a Liquid file at a node's position (or its nearest enclosing node's, for nodes the parser does not locate). */
+export function atNode(
+  context: ThemeContext,
+  rule: string,
+  severity: Severity,
+  file: LiquidFile,
+  node: Node,
+  found: string,
+  fix: string,
+  ancestors: readonly Node[] = [],
+): Finding {
+  const located = [node, ...[...ancestors].reverse()].find((candidate) => typeof candidate.position?.start === 'number');
+  return at(context, rule, severity, file.path, lineOf(file.source, located?.position?.start ?? 0), found, fix);
+}
+
+/**
+ * Visit every node under `root`, parents first. `ancestors` runs from the document down to the node's parent; `key` is
+ * the property of the parent that holds it (`attributes`, `children`, `value`, `markup`…). A visitor returning `false`
+ * skips the node's subtree.
+ */
+export function walk(root: unknown, visit: (node: Node, ancestors: readonly Node[], key: string) => boolean | void, ancestors: readonly Node[] = [], key = ''): void {
+  if (Array.isArray(root)) {
+    for (const item of root) walk(item, visit, ancestors, key);
+    return;
+  }
+  if (!root || typeof root !== 'object') return;
+  const node = root as Node;
+  let below = ancestors;
+  if (typeof node.type === 'string') {
+    if (visit(node, ancestors, key) === false) return;
+    below = [...ancestors, node];
+  }
+  for (const [name, value] of Object.entries(node)) {
+    if (SKIP_KEYS.has(name) || !value || typeof value !== 'object') continue;
+    if (name === 'body' && node.parsed) continue; // an expanded inline svg is walked through `parsed`
+    walk(value, visit, below, name);
+  }
+}
+
+/** Every node of the file for which `visit` is called; files that did not parse are skipped. */
+export function walkFile(file: LiquidFile, visit: (node: Node, ancestors: readonly Node[], key: string) => boolean | void): void {
+  if (file.ast) walk(file.ast, visit);
+}
+
+const ELEMENTS = new Set(['HtmlElement', 'HtmlVoidElement', 'HtmlSelfClosingElement', 'HtmlRawNode']);
+export const isElement = (node: Node): boolean => ELEMENTS.has(node.type);
+export const isAttribute = (node: Node): boolean => node.type.startsWith('Attr');
+
+/** The text of a run of nodes when every one is plain text; null when Liquid is in it. */
+export function staticText(nodes: unknown): string | null {
+  if (typeof nodes === 'string') return nodes;
+  if (!Array.isArray(nodes)) return null;
+  let text = '';
+  for (const node of nodes as Node[]) {
+    if (node.type !== 'TextNode') return null;
+    text += node.value;
+  }
+  return text;
+}
+
+/** The leading plain text of a run of nodes (up to the first piece of Liquid). */
+export function leadingText(nodes: unknown): string {
+  if (!Array.isArray(nodes)) return typeof nodes === 'string' ? nodes : '';
+  let text = '';
+  for (const node of nodes as Node[]) {
+    if (node.type !== 'TextNode') break;
+    text += node.value;
+  }
+  return text;
+}
+
+/** An element's lowercase tag name; null when the name holds Liquid. */
+export function elementName(node: Node): string | null {
+  const text = staticText(node.name);
+  return text === null ? null : text.toLowerCase();
+}
+
+/** An attribute's lowercase name; null when the name holds Liquid. */
+export function attributeName(attribute: Node): string | null {
+  const text = staticText(attribute.name);
+  return text === null ? null : text.toLowerCase();
+}
+
+/** An element's attributes, including those a `{% if %}` inside the tag adds. */
+export function attributesOf(element: Node): Node[] {
+  const found: Node[] = [];
+  const collect = (nodes: unknown): void => {
+    for (const node of (Array.isArray(nodes) ? nodes : []) as Node[]) {
+      if (isAttribute(node)) found.push(node);
+      else if (node.type === 'LiquidTag') collect(node.children);
+      else if (node.type === 'LiquidBranch') collect(node.children);
+    }
+  };
+  collect(element.attributes);
+  return found;
+}
+
+/** The value of a plain-text attribute (`type="application/json"`); null when absent or built with Liquid. */
+export function attributeText(element: Node, name: string): string | null {
+  const attribute = attributesOf(element).find((candidate) => attributeName(candidate) === name);
+  return attribute ? staticText(attribute.value) : null;
+}
+
+/** The names of the HTML elements enclosing a node, outermost first. */
+export function enclosingElements(ancestors: readonly Node[]): string[] {
+  return ancestors.filter(isElement).map((node) => elementName(node) ?? '');
+}
+
+/** The `{% render 'name' %}` snippets a file names. */
+export function renderedSnippets(file: LiquidFile): string[] {
+  const names: string[] = [];
+  walkFile(file, (node) => {
+    if (node.type === 'LiquidTag' && node.name === 'render' && node.markup?.snippet?.type === 'String') names.push(String(node.markup.snippet.value));
+  });
+  return names;
+}
+
+/** True when `test` holds for the file or any snippet it renders, however deep. */
+export function reaches(theme: LiquidTheme, file: LiquidFile, test: (file: LiquidFile) => boolean): boolean {
+  const seen = new Set<string>();
+  const visit = (current: LiquidFile): boolean => {
+    if (seen.has(current.path)) return false;
+    seen.add(current.path);
+    if (test(current)) return true;
+    return renderedSnippets(current).some((name) => {
+      const snippet = theme.byPath.get(`snippets/${name}.liquid`);
+      return snippet ? visit(snippet) : false;
+    });
+  };
+  return visit(file);
+}
+
+/** The file and every snippet it renders, however deep. */
+export function closure(theme: LiquidTheme, file: LiquidFile): LiquidFile[] {
+  const found: LiquidFile[] = [];
+  reaches(theme, file, (current) => {
+    found.push(current);
+    return false;
+  });
+  return found;
+}

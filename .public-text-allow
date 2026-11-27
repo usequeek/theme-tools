@@ -7,3 +7,5 @@ packages/theme-check/CHANGELOG.md | rendering-bug | Published release note descr
 packages/cli/CHANGELOG.md | rendering-bug | Published release note describing the markdown-html rule's symptom.
 packages/create-theme/CHANGELOG.md | rendering-bug | Published release note about a fixed rendering defect, quoting its symptom.
 packages/cli/test/app-env.test.ts | private-key | Fake PEM wrapper around the body "abc", used to test the one-line base64 conversion; not a key.
+packages/theme-check/package.json | named-platform | The npm scope of the MIT-licensed Liquid parser the liquid/* rules read themes with.
+packages/theme-check/src/liquid/source.ts | named-platform | Imports that parser by its npm scope.

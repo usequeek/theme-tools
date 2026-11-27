@@ -1,0 +1,4 @@
+.theme-demo { --demo-gap: 1rem; }
+.theme-demo .demo-card { margin-inline-start: var(--demo-gap); }
+@media (min-width: 40rem) { .theme-demo .demo-grid { display: grid; } }
+@keyframes demo-fade { from { opacity: 0; } to { opacity: 1; } }

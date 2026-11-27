@@ -1,12 +1,13 @@
 import { loadContext } from './context.js';
 import { ANALYSIS_RULES } from './rules/analysis.js';
+import { LIQUID_RULES } from './rules/liquid.js';
 import { STATIC_RULES } from './rules/static.js';
 import type { CheckEnv, Finding, Rule, ThemeContext } from './types.js';
 import { bundledVocabularyView, vocabularyViewOf } from './utils/business-vocabulary.js';
 import type { BusinessVocabularyData, VocabularySource } from './vocabulary.js';
 
 /** Every rule that runs on a developer's machine, in the order they report. */
-export const RULES: Rule[] = [...STATIC_RULES, ...ANALYSIS_RULES];
+export const RULES: Rule[] = [...STATIC_RULES, ...ANALYSIS_RULES, ...LIQUID_RULES];
 
 /**
  * Checks that only Queek can run, when a theme is submitted: they need Queek's

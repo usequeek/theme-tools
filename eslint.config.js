@@ -4,7 +4,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['**/dist/**', '**/node_modules/**', '**/.queek/**', '**/.next/**', 'packages/*/templates/**', 'fixtures/**'] },
+  { ignores: ['**/dist/**', '**/node_modules/**', '**/.queek/**', '**/.next/**', 'packages/*/templates/**', 'fixtures/**', 'packages/*/test/fixtures/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

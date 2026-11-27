@@ -59,6 +59,179 @@ dependency). Regenerate it with
 `KIT_DICTIONARY_PATH`). The snapshot is layered over the theme project's own installed kit
 dictionary when readable.
 
+## Liquid rules
+
+A theme written in Liquid (`layout/`, `sections/`, `snippets/`, `templates/`, `assets/`, `config/settings_schema.json`) is checked by the `liquid/*` rules. They run on every `checkTheme()` and are silent on a theme with no Liquid files, so a React theme sees no difference. A rule marked *error* blocks submission; *warning* is advice a project can turn off or promote in `.queek-theme.yml`.
+
+Liquid files are read with an MIT-licensed Liquid and HTML parser, in strict mode, so an error is reported at the line the renderer would fail on. Each finding names the file and line, says what is wrong and how to fix it, and links back to its heading here.
+
+| Rule | Level | What it checks |
+|---|---|---|
+| `liquid/syntax-error` | error | every file parses: tags and HTML elements balance, and tag arguments are ones the strict renderer can read |
+| `liquid/unsupported-tag-filter` | error | only tags and filters the renderer has |
+| `liquid/reserved-word` | error | no variable named `empty`, `blank`, `true`, `false`, `nil` or `null` |
+| `liquid/missing-snippet` | error | `{% render %}` names a snippet that exists, as a quoted string |
+| `liquid/missing-asset` | error | `\| asset_url` names a file that exists under `assets/` |
+| `liquid/schema-valid` | error, warning | section `{% schema %}` blocks and `config/settings_schema.json` |
+| `liquid/file-name` | error | section and template file names, and the required cart files |
+| `liquid/no-framework-section` | error | no section file for a block or variant Queek renders itself |
+| `liquid/layout-single-root` | error | the layout is one root element with `theme-<slug>` around `{{ content_for_layout }}` |
+| `liquid/json-in-attribute` | error | `\| json` only where its quotes cannot break the markup |
+| `liquid/no-inline-script` | error | no inline script, handler, `srcdoc` or `javascript:` link |
+| `liquid/no-raw-text-in-foreign` | error | no raw-text element inside `<svg>`, `<math>` or `<noscript>` |
+| `liquid/reserved-attribute` | error | no `data-qk-*` attributes |
+| `liquid/island-known` | error, warning | every `{% island %}` names a real island and gives it what it reads |
+| `liquid/island-placement` | error | no island inside an element the HTML parser moves |
+| `liquid/announcement-class` | error | the announcement bar keeps a class containing `announcement` |
+| `liquid/product-marker` | error | every `products--*` section marks each product it draws |
+| `liquid/css-scoped` | error | every CSS selector sits under `.theme-<slug>` |
+| `liquid/no-core-flow-styles` | error | no selector for checkout, sign-in or account markup |
+| `liquid/js-boundary` | error, warning | theme scripts stay out of tokens, cookies, checkout and account |
+| `liquid/cart-uses-api` | error | the cart changes only through `Queek.cart` or `data-queek-action` |
+| `liquid/cart-change-loop` | warning | a `cart:change` handler does not call `cart.get()` |
+| `liquid/alternate-template-name` | error | `<type>.<suffix>.liquid` names, and the product fields on a product alternate |
+| `liquid/reserved-page-templates` | error | no `page.returns`, `page.shipping`, `page.privacy` or `page.terms` |
+| `liquid/page-kind-templates` | warning | a `page.about`, `page.contact`, `page.faq` or `page.landing` template styles every page of that kind |
+| `liquid/max-file-size` | error | a Liquid file stays under 256 KB (its schema not counted) |
+| `liquid/nesting-depth` | warning | control flow nested no deeper than 10 |
+| `liquid/complexity` | warning | branches and loops in a file add up to at most 120 |
+| `liquid/remote-asset` | warning | images, media and stylesheets come from the theme, not another host |
+| `liquid/img-width-and-height` | warning | a literal `<img>` has `width` and `height` |
+| `liquid/asset-size` | warning | scripts under 10 KB gzip each, CSS under 100 KB gzip in total |
+| `liquid/logical-properties` | warning | CSS uses logical properties so right-to-left languages mirror |
+
+The renderer is Liquid 5.14 in strict mode with `include` removed, plus the `schema` and `island` tags and these filters on top of the standard ones: `asset_url`, `benefit_icon`, `handle`, `handleize`, `h`, `image_tag`, `image_url`, `inline_markdown`, `json`, `link_to`, `markdown`, `money`, `money_with_currency`, `money_without_currency`, `placeholder_svg_tag`, `strip_markdown`, `t`, `video_embed_url`. The lists the rules use are in `src/liquid/registry.ts`.
+
+### `liquid/syntax-error`
+
+The renderer parses in strict mode and fails the whole section on a syntax error. The rule reports files that do not parse (an unclosed `{% if %}`, an element closed in the wrong place) and tags whose arguments the parser cannot read: a filter inside `{% render %}` arguments (assign the filtered value first), or a condition that chains `and`/`or` with `contains` and a comparison (nest the `if` tags).
+
+### `liquid/unsupported-tag-filter`
+
+A tag or filter the renderer does not have fails the page. Tags there is no equivalent of: `include` (use `render`), `section`, `sections`, `content_for`, `form`, `paginate`, `layout`, `style`, `stylesheet`, `javascript`. Whole filter families that are not available: `color_*`, `font_*`, `payment_*`, `customer_*`. The finding suggests the nearest filter that exists.
+
+### `liquid/reserved-word`
+
+Liquid reads `empty`, `blank`, `true`, `false`, `nil` and `null` as values. A variable, capture, loop variable or `render` argument with one of those names can never be read back: `{% if empty %}` tests the value `empty`, not your variable.
+
+### `liquid/missing-snippet`
+
+`{% render 'name' %}` needs `snippets/name.liquid`, and the name must be a quoted string, never a variable.
+
+### `liquid/missing-asset`
+
+`{{ 'file.css' | asset_url }}` needs `assets/file.css`.
+
+### `liquid/schema-valid`
+
+Every `sections/<type>--<variant>.liquid` has one `{% schema %}` of valid JSON: a `name`, an ordered `settings` list where every setting has an `id` (lowercase, digits, underscores, unique) and a `type`, enums with `options`, defaults that match their type, `editable` design-token paths, `best_for` business buckets, and `shape` only on products, categories and gallery sections. The types are `string`, `text`, `markdown`, `image`, `video`, `url`, `int`, `number`, `boolean`, `color`, `string[]`, `image[]`, `object`, `object[]` and `enum`; `bool` and `menu` are read by the editor and accepted with a warning. A scope has at most one `"default": true`, counting `core_variants`.
+
+`config/settings_schema.json` needs a `theme_info` entry (`theme_name`, `theme_slug` matching the theme's slug, `theme_version`), and `core_variants` may declare only what Queek renders itself: `content/default` and `subscribe/inline|floating|modal`.
+
+### `liquid/file-name`
+
+Sections are `<type>--<variant>.liquid` with a type of `header`, `footer`, `subscribe`, `gallery`, `products`, `categories`, `content`, `contact` or `blog`, or one of the standalone sections `cart-drawer`, `cart-items`, `predictive-search`, `quick-view`. Templates are the page types Queek renders (`index`, `page`, `product`, `collection`, `blog`, `article`, `gallery`, `cart`, `search`, `list-collections`, `shop`, `policies`, `metaobject`, `404`, `password`) with `<suffix>` alternates. `sections/cart-drawer.liquid`, `sections/cart-items.liquid`, `sections/predictive-search.liquid` and `templates/cart.liquid` are required.
+
+### `liquid/no-framework-section`
+
+Queek draws these block types on every theme: `divider`, `embed`, `video`, `table`, `button`, `image`, `reviews`, `faq`, `callout`, `quote`, `product_qa`, `metaobjects`; and these variants: `content/default`, `subscribe/inline`, `subscribe/floating`, `subscribe/modal`. A section file for one would never be used. Style them with `.theme-<slug> .core-block-<type>`.
+
+### `liquid/layout-single-root`
+
+`layout/theme.liquid` renders exactly one root element around exactly one `{{ content_for_layout }}`, with `class="theme-<slug>"` on it. Queek keeps only the root's `class`, `id` and `data-*` attributes and adds its own markers to it, so other attributes are dropped, and the root cannot be `<html>`, `<head>` or `<body>`.
+
+### `liquid/json-in-attribute`
+
+`{{ x | json }}` prints JSON, whose own `"` ends a double-quoted attribute. It is allowed inside `<script>` (for example `<script type="application/json">`), inside a single-quoted attribute, or when the last filter is `escape`: `data-x="{{ x | json | escape }}"`. Anywhere else it is an error. The rule follows a variable assigned from `| json`, or captured around JSON output, to where it is printed.
+
+### `liquid/no-inline-script`
+
+Pages are served under a strict script policy. A theme's markup has no `<script>` other than `type="application/json"`, no `on*` event attributes, no `srcdoc`, and no `javascript:` URLs. Behaviour goes in `assets/theme.js`; data for it goes in `<script type="application/json" data-queek-json>`.
+
+### `liquid/no-raw-text-in-foreign`
+
+Browsers read `<style>`, `<script>`, `<title>`, `<textarea>`, `<xmp>`, `<iframe>`, `<noembed>`, `<noframes>` and `<noscript>` as raw text in HTML but as ordinary elements inside `<svg>`, `<math>` and `<noscript>`, so the same markup means two things. They are not allowed inside those three, and an attribute inside `<noscript>` may not contain `</noscript`. Name an svg with `role="img"` and `aria-label`, not a `<title>` child. Inline `<svg>` content is read like any other markup.
+
+### `liquid/reserved-attribute`
+
+`data-qk-*` attributes belong to Queek's own markup (section wrappers, the engine marker, pending state, the paths of islands). A theme's copy is removed from its output. Use another prefix, or a `data-queek-*` binding such as `data-queek-action`.
+
+### `liquid/island-known`
+
+`{% island 'name', key: value %}` places a Queek component. The name is a quoted string naming one of: `powered-by`, `variant-picker`, `add-to-cart`, `product-metafields`, `product-data`, `app-blocks`, `language-switcher`, `market-switcher`, `follow-card`, `subscribe-form`, `page-blocks`, `post-meta`, `post-categories`, `blog-share`, `blog-related`, `blog-category-filter`, `blog-pagination`. Arguments are strings, numbers, booleans or variables holding them, never filters or lists. The product islands need `product: product.p_id`, and `app-blocks` needs `target: 'product'`. An argument an island does not read is dropped, which is reported as a warning, as is an island the runtime documents but does not render yet (`quantity`, `product-addons`, `line-text`, `variant-metafields`, `collection-metafields`, `post-metafields`, `password-form`).
+
+### `liquid/island-placement`
+
+The HTML parser moves block content out of `p`, `a`, `button`, `label`, headings, table parts and `select`, so an island placed inside one lands elsewhere. Put it next to the element, in a `div`.
+
+### `liquid/announcement-class`
+
+The merchant editor finds the announcement bar by a class containing `announcement`. A file that draws `header.announcement` (or carries `data-queek-announcement`) needs an element with such a class, in the file or in a snippet it renders.
+
+### `liquid/product-marker`
+
+Queek counts the products a `products--*` section draws by counting `data-queek-product` attributes, so every such section (or a snippet it renders) puts `data-queek-product="{{ product.p_id }}"` on each product.
+
+### `liquid/css-scoped`
+
+Theme CSS loads on every page, checkout and sign-in included. Every selector must therefore sit under `.theme-<slug>`, directly or inside `:where()` / `:is()`, so it cannot match outside the theme. The CSS read is what the repo entry `liquid.ts` imports, or else every file under `assets/`. Keyframes, font faces and nested rules are not selectors of their own.
+
+### `liquid/no-core-flow-styles`
+
+Checkout, sign-in and account are drawn by Queek in the store's brand colours and fonts. A selector naming `.core-checkout*`, `.core-auth*`, `.core-account*`, `.core-login*` or `.core-signup*` is an error. The cart is the theme's own and is not part of this.
+
+### `liquid/js-boundary`
+
+Theme scripts (`assets/**/*.js`) may use the catalogue, `Queek.cart` and `Queek.sections`. They may not read or write sign-in tokens (the `queek_client_*` keys, any storage key that names a token or credential, `document.cookie`, walking all of `localStorage`), call checkout, sign-in or account API paths, or import server-only modules (`fs`, `child_process`, `next/server`, `node:*`…). A request to another host is a warning. Until scripts from outside authors are served from their own host, a theme whose `author` is not Queek ships no browser script at all.
+
+### `liquid/cart-uses-api`
+
+The cart changes through `Queek.cart.add/change/update/clear` or a `data-queek-action` binding, so prices, add-ons and checkout stay in step. Scripts may not post to cart URLs, write the cart's storage keys or import the cart store; the cart template, drawer and cart items (and the snippets they render) may not use `<form method="post">` or links like `/cart/change?…`.
+
+### `liquid/cart-change-loop`
+
+`Queek.cart.get()` fires `cart:change`. A `cart:change` handler that calls `get()` fires itself forever and freezes the page. Use the cart the event carries.
+
+### `liquid/alternate-template-name`
+
+`product.<suffix>.liquid`, `page.<suffix>.liquid`, `collection.<suffix>.liquid` and `article.<suffix>.liquid` take a suffix of lowercase words joined by hyphens, at most 40 characters. A product alternate places `{% island 'product-metafields', product: product.p_id %}` itself or in a snippet.
+
+### `liquid/reserved-page-templates`
+
+The page template values `returns`, `shipping`, `privacy` and `terms` already mean store policies, so `page.returns.liquid` and the like are not allowed.
+
+### `liquid/page-kind-templates`
+
+A theme that ships `page.about.liquid`, `page.contact.liquid`, `page.faq.liquid` or `page.landing.liquid` styles every page of that kind, including the pages a merchant's AI assistant builds. That is the point of a kind template, so this is a warning to make sure it is meant.
+
+### `liquid/max-file-size`
+
+A layout, section, snippet or template over 256 KB (its `{% schema %}` not counted) is rejected. Split it into snippets.
+
+### `liquid/nesting-depth`
+
+A warning when `if`, `unless`, `for`, `case` or `tablerow` nest more than 10 deep.
+
+### `liquid/complexity`
+
+A warning when a file's branches, loops and `and`/`or` conditions score more than 120. Move parts into snippets.
+
+### `liquid/remote-asset`
+
+A warning for `<img>`, `<source>`, `<video>`, `<audio>`, `<script>` and stylesheet `<link>` loading from another host. Put the file under `assets/`.
+
+### `liquid/img-width-and-height`
+
+A warning for a literal `<img>` without `width` and `height`, which makes the page shift as it loads. `| image_tag` writes both.
+
+### `liquid/asset-size`
+
+A warning when a script is over 10 KB gzip, or the theme's CSS is over 100 KB gzip in total. Load heavy parts on interaction with a dynamic `import()`.
+
+### `liquid/logical-properties`
+
+A warning, once per CSS file, for physical `left`/`right` declarations (`margin-left`, `padding-right`, `text-align: left`, `float: right`, `left`, `right`…). Use `margin-inline-start`, `padding-inline-end`, `inset-inline-start` and `text-align: start` where the layout should mirror in right-to-left languages.
+
 ## Project config
 
 `loadProjectConfig(root)` reads `.queek-theme.yml` at the project root (`null` when there

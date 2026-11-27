@@ -14,10 +14,10 @@ import { STATIC_RULES as STATIC_RULES_INTERNAL } from '../src/rules/static.js';
  */
 
 describe('package entry exports the rule-level surface', () => {
-  it('re-exports STATIC_RULES and ANALYSIS_RULES as the same arrays RULES is built from', () => {
+  it('re-exports STATIC_RULES, ANALYSIS_RULES and LIQUID_RULES as the same arrays RULES is built from', () => {
     expect(pkg.STATIC_RULES).toBe(STATIC_RULES_INTERNAL);
     expect(pkg.ANALYSIS_RULES).toBe(ANALYSIS_RULES_INTERNAL);
-    expect(RULES).toEqual([...pkg.STATIC_RULES, ...pkg.ANALYSIS_RULES]);
+    expect(RULES).toEqual([...pkg.STATIC_RULES, ...pkg.ANALYSIS_RULES, ...pkg.LIQUID_RULES]);
   });
 
   it('re-exports every static rule constant as the same object STATIC_RULES holds, in the same order', () => {

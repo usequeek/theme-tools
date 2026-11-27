@@ -74,6 +74,8 @@ export {
   STARTER_PLACEHOLDER_IMAGES,
 } from './rules/static.js';
 export { ANALYSIS_RULES, variantParityRule, fieldParityRule, designTokensRule } from './rules/analysis.js';
+// The Liquid theme rules (`liquid/*`), silent on a theme with no Liquid files.
+export { LIQUID_RULES, LIQUID_FILE_RULES, LIQUID_MARKUP_RULES, LIQUID_ASSET_RULES } from './rules/liquid.js';
 // Theme string files: naming/shape and file-parity rules, plus the shared
 // helpers (locale budgets, brand allowlist) the enforcement rules reuse.
 export { localeKeyNamingRule, localeFileParityRule, localeInterpolationVars } from './rules/locale-strings.js';

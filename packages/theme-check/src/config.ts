@@ -3,6 +3,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 import picomatch from 'picomatch';
 import YAML from 'yaml';
 import { RULES } from './run.js';
+import { LIQUID_WARNING_RULE_IDS } from './rules/liquid.js';
 import type { Finding } from './types.js';
 import { closestRuleId } from './utils/closest-id.js';
 
@@ -141,6 +142,7 @@ export function warningRuleIds(): string[] {
     'theme/locale-key-exists',
     'theme/locale-key-unused',
     'theme/no-hardcoded-strings',
+    ...LIQUID_WARNING_RULE_IDS,
   ]);
   return RULES.map((rule) => rule.id).filter((id) => warnable.has(id));
 }

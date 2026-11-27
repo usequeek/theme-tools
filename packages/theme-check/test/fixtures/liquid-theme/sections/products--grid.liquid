@@ -1,0 +1,21 @@
+<ul class="demo-grid">
+  {%- for product in section.products -%}
+    {% render 'card', product: product %}
+  {%- endfor -%}
+</ul>
+
+{% schema %}
+{
+  "name": "Grid",
+  "default": true,
+  "purpose": "Products in a grid",
+  "settings": [
+    { "id": "title", "type": "string" },
+    { "id": "limit", "type": "int", "default": 8 },
+    { "id": "sort", "type": "enum", "options": ["latest", "popular"], "default": "latest" }
+  ],
+  "editable": ["color.accent", "shape.radius"],
+  "best_for": ["product"],
+  "shape": "grid"
+}
+{% endschema %}
