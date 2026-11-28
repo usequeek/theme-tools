@@ -174,6 +174,34 @@ export const WARN_CSS_GZIP_BYTES = 100_000;
 
 /** Interim: until the secure origin ships, a theme not marked first-party by Queek's own pipeline ships no browser script. */
 export const OUTSIDE_THEME_SCRIPTS_ALLOWED = false;
+
+/**
+ * An uploaded theme (G8) is files only: Liquid, JSON, CSS, browser JS, fonts and images, in the folders of the contract
+ * (§1a.1), each folder flat. It declares itself in `theme.config.json`, the JSON twin of `theme.config.ts`, and ships
+ * no TypeScript, package or server code: nothing of an upload is ever executed.
+ */
+export const UPLOAD_CONFIG_FILE = 'theme.config.json';
+export const UPLOAD_ROOT_FILES: ReadonlySet<string> = new Set([UPLOAD_CONFIG_FILE, 'demo.json', 'theme.jpg', 'screenshots.json']);
+export const UPLOAD_FOLDERS = table<RegExp>({
+  layout: /\.liquid$/,
+  templates: /\.liquid$/,
+  sections: /\.liquid$/,
+  snippets: /\.liquid$/,
+  config: /^settings_schema\.json$/,
+  locales: /\.json$/,
+  assets: /\.(?:css|js|mjs|png|jpe?g|gif|webp|avif|svg|ico|woff2?)$/,
+  fonts: /(?:\.woff2|^fonts\.css)$/,
+  demos: /\.(?:json|jpg)$/,
+});
+/** A file or folder name an upload may use: no leading dot (hidden), no space, slash or control character. */
+export const UPLOAD_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+/** Every file of an upload together, uncompressed. */
+export const UPLOAD_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
+/** One file. Allure's largest Liquid-theme file is 297 KB (`demos/shoes.json`); a theme image belongs on the media CDN, not in the theme. */
+export const UPLOAD_MAX_FILE_BYTES = 5 * 1024 * 1024;
+/** Allure's Liquid theme is 120 files. */
+export const UPLOAD_MAX_FILES = 1000;
+
 /** Every file a browser could run as a script, in any case. */
 export const SCRIPT_EXTENSION = /\.(?:[cm]?jsx?|[cm]?tsx?|wasm)$/i;
 

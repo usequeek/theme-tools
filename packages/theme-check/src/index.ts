@@ -3,13 +3,16 @@
  * against, as a library. The `queek theme check` command of
  * @usequeek/cli is its command-line front end.
  */
-export { checkTheme, rejects, RULES, AT_SUBMISSION, type CheckOptions, type CheckResult, type CheckVocabulary } from './run.js';
+export { checkTheme, checkUploadedTheme, rejects, RULES, UPLOAD_RULES, AT_SUBMISSION, type CheckOptions, type CheckResult, type CheckVocabulary, type UploadCheckOptions } from './run.js';
 export {
   resolveVocabulary, vocabularyCacheDir, readCachedVocabulary, bundledVocabulary, bundledVersion,
   parseEndpointPayload, parseVocabularyData, VOCABULARY_URL, VOCABULARY_CACHE_TTL_MS,
   type BusinessVocabularyData, type ResolveVocabularyOptions, type ResolvedVocabulary, type VocabularySource,
 } from './vocabulary.js';
-export { loadContext, localEnv, CONTRACT_URL } from './context.js';
+export { loadContext, loadUploadContext, localEnv, CONTRACT_URL } from './context.js';
+// What an uploaded theme may hold (G8), checked before any rule reads a file.
+export { uploadFilesRule, scanUpload, type UploadProblem } from './rules/upload.js';
+export { UPLOAD_CONFIG_FILE, UPLOAD_ROOT_FILES, UPLOAD_FOLDERS, UPLOAD_MAX_FILES, UPLOAD_MAX_FILE_BYTES, UPLOAD_MAX_TOTAL_BYTES } from './liquid/registry.js';
 export { formatJson, formatGithubActions, formatStylish, summarize, levelOf, fileOf, jsonReport, type JsonFinding, type JsonReport, type Level, type Summary } from './format.js';
 export {
   loadProjectConfig, applyProjectConfig, warningRuleIds, renderInitConfig,

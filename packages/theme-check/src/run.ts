@@ -1,8 +1,10 @@
-import { loadContext } from './context.js';
+import { loadContext, loadUploadContext } from './context.js';
 import { firstPartyOption, markFirstParty } from './liquid/first-party.js';
 import { ANALYSIS_RULES } from './rules/analysis.js';
 import { LIQUID_RULES } from './rules/liquid.js';
+import { localeFileParityRule, localeKeyNamingRule } from './rules/locale-strings.js';
 import { STATIC_RULES } from './rules/static.js';
+import { uploadFilesRule, uploadProblems } from './rules/upload.js';
 import type { CheckEnv, Finding, Rule, ThemeContext } from './types.js';
 import { bundledVocabularyView, vocabularyViewOf } from './utils/business-vocabulary.js';
 import type { BusinessVocabularyData, VocabularySource } from './vocabulary.js';
@@ -47,20 +49,53 @@ export interface CheckResult {
   vocabulary: { source: VocabularySource; version: string };
 }
 
-/** Every finding for the theme in `themeDir`. No `reject` finding means it will pass these checks on submission. */
+/**
+ * Every finding for the theme in `themeDir`. No `reject` finding means it will pass these checks on submission.
+ * This loads the theme's `theme.config.ts` and `manifest.ts` in this process, so it is only for Queek's own repo
+ * themes and a developer's own machine: an uploaded theme is checked with `checkUploadedTheme`.
+ */
 export async function checkTheme(themeDir: string, options: CheckOptions = {}): Promise<CheckResult> {
   // Before any theme code runs: loading the context executes the theme's own TypeScript in this process.
   const firstParty = firstPartyOption(options.env);
   const { firstParty: _option, ...env } = { ...options.env };
   const context = await loadContext(themeDir, env);
   markFirstParty(context, firstParty);
+  return runRules(context, RULES, options);
+}
+
+/**
+ * The rules an uploaded theme is checked against: what it may hold, every `liquid/*` rule, and the locale rules that
+ * read only its JSON. None of them imports a module; the React-theme rules (which read `manifest.ts`, `index.ts` or
+ * the kit) are not among them.
+ */
+export const UPLOAD_RULES: Rule[] = [uploadFilesRule, ...LIQUID_RULES, localeKeyNamingRule, localeFileParityRule];
+
+/** The options of an upload check: as `checkTheme`'s, but an upload is never first-party. */
+export type UploadCheckOptions = Omit<CheckOptions, 'env'> & { env?: Partial<Omit<CheckEnv, 'firstParty'>> };
+
+/**
+ * Every finding for an uploaded theme (G8), checked from its files and its JSON twin (`theme.config.json`) with none
+ * of its code executed, so code in the upload cannot patch a built-in a rule relies on. The theme is always an
+ * outside theme: a `firstParty` in `env` is ignored. When the tree is unsafe to read (a link, a special file, past
+ * the size limits) only `upload/files` runs. Run it in a process of its own with no secrets or network: the check
+ * reads untrusted files.
+ */
+export async function checkUploadedTheme(themeDir: string, options: UploadCheckOptions = {}): Promise<CheckResult> {
+  const { firstParty: _ignored, ...env } = { ...(options.env as Partial<CheckEnv> | undefined) };
+  const context = loadUploadContext(themeDir, env);
+  markFirstParty(context, false);
+  const unsafe = uploadProblems(context).some((problem) => problem.unsafe);
+  return runRules(context, unsafe ? [uploadFilesRule] : UPLOAD_RULES, options);
+}
+
+async function runRules(context: ThemeContext, all: Rule[], options: Omit<CheckOptions, 'env'>): Promise<CheckResult> {
   const view = options.vocabulary
     ? vocabularyViewOf(options.vocabulary.data)
     : bundledVocabularyView;
   const source: VocabularySource =
     options.vocabulary?.source ?? (options.vocabulary ? 'file' : 'bundled');
   context.vocabulary = view;
-  const rules = RULES.filter((rule) => !options.only || options.only.includes(rule.id));
+  const rules = all.filter((rule) => !options.only || options.only.includes(rule.id));
 
   const findings: Finding[] = [];
   for (const rule of rules) {

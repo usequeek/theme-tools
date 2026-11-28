@@ -65,7 +65,7 @@ A theme written in Liquid (`layout/`, `sections/`, `snippets/`, `templates/`, `a
 
 `checkTheme(dir, { env: { firstParty: true } })` marks a theme as one of Queek's own. Only Queek's pipeline passes it; there is no command-line flag for it. It lifts the interim script ban of `liquid/js-boundary` and lets a repo theme's `liquid.ts` import its adapter in `theme/core-boundary`. A theme's own `author` is never read, and the option is read from the caller before any theme code runs.
 
-**The checker runs a theme's `theme.config.ts` and `manifest.ts` in its own process**, so none of this holds against a theme whose code is hostile: code running in the same process can patch built-ins (`RegExp.prototype.test`, `Array.prototype.push`, iterators) and change any result, including this one. **Hard requirement for uploaded themes (G8): check them from their JSON description with none of the theme's TypeScript executed.** `checkTheme` has no such loader yet; only Queek's own repo themes may go through it. The `liquid/*` rules themselves read nothing but the theme's files.
+**The checker runs a theme's `theme.config.ts` and `manifest.ts` in its own process**, so none of this holds against a theme whose code is hostile: code running in the same process can patch built-ins (`RegExp.prototype.test`, `Array.prototype.push`, iterators) and change any result, including this one. An uploaded theme is therefore never checked with `checkTheme`: it goes through `checkUploadedTheme` (below), which runs none of its code. Only Queek's own repo themes and a developer's own machine use `checkTheme`. The `liquid/*` rules themselves read nothing but the theme's files.
 
 Liquid files are read with an MIT-licensed Liquid and HTML parser, in strict mode, so an error is reported at the line the renderer would fail on. Each finding names the file and line, says what is wrong and how to fix it, and links back to its heading here.
 
@@ -235,6 +235,35 @@ A warning when a script is over 10 KB gzip, or the theme's CSS is over 100 KB gz
 ### `liquid/logical-properties`
 
 A warning, once per CSS file, for physical `left`/`right` declarations (`margin-left`, `padding-right`, `text-align: left`, `float: right`, `left`, `right`…). Use `margin-inline-start`, `padding-inline-end`, `inset-inline-start` and `text-align: start` where the layout should mirror in right-to-left languages.
+
+## Uploaded themes
+
+```ts
+import { checkUploadedTheme, rejects } from '@usequeek/theme-check';
+
+const { findings } = await checkUploadedTheme('upload');   // the unpacked upload
+const accepted = rejects(findings).length === 0;
+```
+
+`checkUploadedTheme` checks a theme from its files with **none of its code executed**: no `theme.config.ts`, `manifest.ts`, `liquid.ts`, package or kit module is imported, so code in an upload cannot patch a built-in a rule relies on. The theme describes itself in `theme.config.json`, the JSON twin of `theme.config.ts` (`{ "name": "…", "slug": "…", "version": "1.0.0", … }`), and its theme-level manifest is `config/settings_schema.json`. An upload is always an outside theme: a `firstParty` option is ignored, so it ships no browser script until Queek's locked shopper pages are live.
+
+It runs `upload/files`, every `liquid/*` rule and the locale rules that read only JSON (`UPLOAD_RULES`). When the tree is unsafe to read (a link, a special file, a file or a total past the limits) only `upload/files` runs, so no rule ever opens a file through a link. It reads untrusted files: run it in a process of its own with no secrets and no network.
+
+### `upload/files`
+
+An uploaded theme holds only theme files, in flat folders:
+
+| Where | What |
+|---|---|
+| top level | `theme.config.json` (required), `demo.json`, `theme.jpg`, `screenshots.json` |
+| `layout/`, `templates/`, `sections/`, `snippets/` | `.liquid` |
+| `config/` | `settings_schema.json` |
+| `locales/` | `.json` |
+| `assets/` | `.css`, `.js`, `.mjs`, images (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.svg`, `.ico`), `.woff2`, `.woff` |
+| `fonts/` | `.woff2`, `fonts.css` |
+| `demos/` | `<id>.json`, `<id>.jpg` |
+
+No TypeScript, packages (`package.json`, `node_modules/`) or server code, no hidden files, no links, and names of letters, digits, `.`, `_` and `-`. At most 1,000 files, 5 MB per file and 50 MB in total.
 
 ## Project config
 
