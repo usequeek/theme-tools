@@ -14,7 +14,7 @@
  * is unambiguous. Every consumer must agree about this: the preview routes,
  * theme-check, the registry and the rehost step. They all read from here.
  */
-import { existsSync, readdirSync } from 'node:fs';
+import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const DEMO_SEPARATOR = '~';
@@ -63,11 +63,20 @@ export function demoFilePath(themeDir: string, demoId: string): string {
  */
 export function demoFilesOf(themeDir: string): DemoFile[] {
   const files: DemoFile[] = [];
+  // lstat, not exists: a linked demo file or demos/ folder is never followed.
+  const kind = (path: string): 'file' | 'dir' | null => {
+    try {
+      const stat = lstatSync(path);
+      return stat.isFile() ? 'file' : stat.isDirectory() ? 'dir' : null;
+    } catch {
+      return null;
+    }
+  };
   const primary = demoFilePath(themeDir, PRIMARY_DEMO_ID);
-  if (existsSync(primary)) files.push({ id: PRIMARY_DEMO_ID, path: primary });
+  if (kind(primary) === 'file') files.push({ id: PRIMARY_DEMO_ID, path: primary });
 
   const dir = join(themeDir, 'demos');
-  if (!existsSync(dir)) return files;
+  if (kind(dir) !== 'dir') return files;
 
   for (const entry of readdirSync(dir).sort()) {
     if (!entry.endsWith('.json')) continue;

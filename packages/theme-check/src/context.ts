@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, type Stats } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
 import { createJiti } from 'jiti';
+import { markUpload } from './liquid/first-party.js';
 import { UPLOAD_CONFIG_FILE, UPLOAD_MAX_FILE_BYTES } from './liquid/registry.js';
 import { PRIMARY_DEMO_ID, demoFilesOf } from './utils/theme-demos.js';
 import type { CheckEnv, DeclaredDemo, DemoStore, ThemeContext, ThemeManifest } from './types.js';
@@ -106,7 +107,9 @@ export function loadUploadContext(themeDir: string, env: Partial<CheckEnv> = {})
     config = null;
   }
 
-  return contextOf(dir, env, config, null, { exists, read });
+  const context = contextOf(dir, env, config, null, { exists, read });
+  markUpload(context);
+  return context;
 }
 
 /** The context both loaders build once they hold the theme's config and manifest. */

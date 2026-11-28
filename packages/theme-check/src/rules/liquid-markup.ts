@@ -2,7 +2,7 @@ import { closestRuleId } from '../utils/closest-id.js';
 import type { Finding, Rule, ThemeContext } from '../types.js';
 import {
   FILTERS, table, ISLAND_ARG, ISLAND_NAME, ISLANDS, REPARENTING_ELEMENTS, RESERVED_WORDS, TAGS, UNSUPPORTED_FILTER_PREFIXES,
-  UNSUPPORTED_FILTER_REASONS, UNSUPPORTED_TAG_REASONS, MAX_COMPLEXITY, MAX_LIQUID_FILE_BYTES, MAX_NESTING_DEPTH,
+  UNSUPPORTED_FILTER_REASONS, UNSUPPORTED_TAG_REASONS, MAX_COMPLEXITY, MAX_LIQUID_FILE_BYTES, MAX_NESTING_DEPTH, UPLOAD_NAME,
 } from '../liquid/registry.js';
 import {
   at, atNode, attributeName, attributesOf, attributeText, directAttributesOf, elementName, enclosingElements, isAttribute, isElement, leadingText,
@@ -626,7 +626,9 @@ export const missingAssetRule = perFile(
     walkFile(file, (node, ancestors) => {
       if (node.type !== 'LiquidVariable' || node.expression?.type !== 'String' || node.filters?.[0]?.name !== 'asset_url') return;
       const name = String(node.expression.value);
-      if (!context.exists(`assets/${name}`)) {
+      if (!UPLOAD_NAME.test(name)) {
+        findings.push(atNode(context, 'liquid/missing-asset', 'reject', file, node, `\`${name.slice(0, 60)}\` is not a plain file name in \`assets/\``, 'Name a file directly under `assets/`: letters, digits, `.`, `_` and `-`, with no folder or `..`.', ancestors));
+      } else if (!context.exists(`assets/${name}`)) {
         findings.push(atNode(context, 'liquid/missing-asset', 'reject', file, node, `\`assets/${name}\` does not exist, so its URL answers 404`, 'Add the file under `assets/` or fix the name.', ancestors));
       }
     });

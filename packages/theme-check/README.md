@@ -124,7 +124,7 @@ Liquid reads `empty`, `blank`, `true`, `false`, `nil` and `null` as values. A va
 
 ### `liquid/missing-asset`
 
-`{{ 'file.css' | asset_url }}` needs `assets/file.css`.
+`{{ 'file.css' | asset_url }}` needs `assets/file.css`. The name is a plain file name directly under `assets/` (letters, digits, `.`, `_`, `-`): a folder or `..` is an error, and such a stylesheet is never read.
 
 ### `liquid/schema-valid`
 
@@ -260,10 +260,12 @@ An uploaded theme holds only theme files, in flat folders:
 | `config/` | `settings_schema.json` |
 | `locales/` | `.json` |
 | `assets/` | `.css`, `.js`, `.mjs`, images (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.svg`, `.ico`), `.woff2`, `.woff` |
-| `fonts/` | `.woff2`, `fonts.css` |
+| `fonts/` | `.woff2`, `fonts.css` (`@font-face` rules only; it is checked like every stylesheet) |
 | `demos/` | `<id>.json`, `<id>.jpg` |
 
-No TypeScript, packages (`package.json`, `node_modules/`) or server code, no hidden files, no links, and names of letters, digits, `.`, `_` and `-`. At most 1,000 files, 5 MB per file and 50 MB in total.
+No TypeScript, packages (`package.json`, `node_modules/`) or server code, no hidden files, no links, and names of letters, digits, `.`, `_` and `-`. At most 1,000 files and folders, 5 MB per file and 50 MB in total.
+
+`theme.config.json` needs a `name`, a `slug` (lowercase letters, digits and `-`, the same as `theme_info.theme_slug`) and a semver `version` equal to `theme_info.theme_version`: the upload is published as that version.
 
 ## Project config
 

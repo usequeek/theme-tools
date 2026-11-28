@@ -5,6 +5,7 @@ import {
 } from '../liquid/registry.js';
 import { at } from '../liquid/source.js';
 import type { Finding, Rule, ThemeContext } from '../types.js';
+import { THEME_SLUG_MAX_LENGTH, THEME_SLUG_PATTERN } from '../utils/locale-files.js';
 
 /**
  * What an uploaded theme may hold. The tree is read with `lstat` only, before any rule reads a file. A tree that is
@@ -35,7 +36,7 @@ function names(dir: string): string[] {
 /** Every problem with the tree of an uploaded theme, in path order. */
 export function scanUpload(dir: string): UploadProblem[] {
   const problems: UploadProblem[] = [];
-  let files = 0;
+  let entries = 0;
   let bytes = 0;
   let stopped = false;
   const add = (path: string, unsafe: boolean, found: string, fix: string): void => {
@@ -51,6 +52,13 @@ export function scanUpload(dir: string): UploadProblem[] {
       stat = lstatSync(join(dir, path));
     } catch {
       add(path, true, 'the entry cannot be read', 'Upload the theme again.');
+      return;
+    }
+    // Every entry counts toward the limit, links and folders included, so empty folders or links cannot flood the report.
+    entries += 1;
+    if (entries > UPLOAD_MAX_FILES) {
+      add(path, true, `the theme has more than ${UPLOAD_MAX_FILES} files and folders`, 'Remove the files and folders the theme does not use.');
+      stopped = true;
       return;
     }
     if (stat.isSymbolicLink()) {
@@ -79,13 +87,7 @@ export function scanUpload(dir: string): UploadProblem[] {
       return;
     }
 
-    files += 1;
     bytes += stat.size;
-    if (files > UPLOAD_MAX_FILES) {
-      add(path, true, `the theme has more than ${UPLOAD_MAX_FILES} files`, 'Remove the files the theme does not use.');
-      stopped = true;
-      return;
-    }
     if (bytes > UPLOAD_MAX_TOTAL_BYTES) {
       add(path, true, `the theme's files add up to more than ${UPLOAD_MAX_TOTAL_BYTES / MB} MB`, 'Remove unused files, and serve large images from the media library instead of the theme.');
       stopped = true;
@@ -121,6 +123,40 @@ export function uploadProblems(context: ThemeContext): UploadProblem[] {
   return problems;
 }
 
+const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+/** The twin's identity: a name, a slug the registry can hold, a semver version equal to `theme_info.theme_version`. */
+function twinFindings(context: ThemeContext, twin: Record<string, unknown>): Finding[] {
+  const findings: Finding[] = [];
+  const report = (found: string, fix: string): void => {
+    findings.push(at(context, 'upload/files', 'reject', UPLOAD_CONFIG_FILE, null, found, fix));
+  };
+  if (typeof twin.name !== 'string' || twin.name.trim() === '') report('`name` is missing', 'Add the theme\'s name: `"name": "Allure"`.');
+  if (typeof twin.slug !== 'string' || !THEME_SLUG_PATTERN.test(twin.slug) || twin.slug.length > THEME_SLUG_MAX_LENGTH) {
+    report('`slug` is missing or not a slug', `Add \`"slug"\`: lowercase letters, digits and \`-\`, at most ${THEME_SLUG_MAX_LENGTH} characters, the same as \`theme_info.theme_slug\`.`);
+  }
+  if (typeof twin.version !== 'string' || !SEMVER.test(twin.version)) {
+    report('`version` is missing or not a version like 1.0.0', 'Add `"version": "1.0.0"`, the same as `theme_info.theme_version`; each upload raises it.');
+  } else {
+    const schema = settingsInfo(context);
+    if (schema !== null && schema.theme_version !== twin.version) {
+      report(`\`version\` is "${twin.version}" but \`theme_info.theme_version\` is "${String(schema.theme_version)}"`, 'Make them the same: the upload is published as that version.');
+    }
+  }
+  return findings;
+}
+
+/** `theme_info` from `config/settings_schema.json`; null when the file is missing or unreadable (liquid/schema-valid reports that). */
+function settingsInfo(context: ThemeContext): Record<string, unknown> | null {
+  try {
+    const schema: unknown = JSON.parse(context.read('config/settings_schema.json') ?? 'null');
+    const info = Array.isArray(schema) ? schema.find((entry) => typeof entry === 'object' && entry !== null && (entry as { name?: unknown }).name === 'theme_info') : undefined;
+    return typeof info === 'object' && info !== null ? (info as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
 export const uploadFilesRule: Rule = {
   id: 'upload/files',
   summary: 'An uploaded theme holds only theme files, declares itself in theme.config.json, and stays within the size limits',
@@ -131,6 +167,8 @@ export const uploadFilesRule: Rule = {
       findings.push(at(context, 'upload/files', 'reject', UPLOAD_CONFIG_FILE, null, `the theme has no \`${UPLOAD_CONFIG_FILE}\``, `Add \`${UPLOAD_CONFIG_FILE}\`: what \`theme.config.ts\` exports, as JSON (\`{ "name": "…", "slug": "…", "version": "1.0.0", … }\`).`));
     } else if (context.themeConfig === null) {
       findings.push(at(context, 'upload/files', 'reject', UPLOAD_CONFIG_FILE, null, 'the file is not a JSON object', 'Write the theme config as one JSON object: `{ "name": "…", "slug": "…", "version": "1.0.0", … }`.'));
+    } else {
+      findings.push(...twinFindings(context, context.themeConfig as Record<string, unknown>));
     }
     return findings;
   },

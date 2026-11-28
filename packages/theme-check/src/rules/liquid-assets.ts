@@ -94,6 +94,8 @@ interface ParsedCss {
   file: CssSource;
   rules: Array<{ selectors: string[]; line: number }>;
   imports: number[];
+  /** In a `fonts/` stylesheet: the lines of anything that is not an `@font-face` rule or a comment. */
+  notFontFace: number[];
   physical: number[];
   error: string | null;
 }
@@ -101,10 +103,15 @@ interface ParsedCss {
 const PHYSICAL = /^(?:margin|padding|border)-(?:left|right)(?:-[a-z]+)?$|^(?:left|right)$|^(?:border-(?:top|bottom)-(?:left|right)-radius)$/;
 
 function parseCss(file: CssSource): ParsedCss {
-  const parsed: ParsedCss = { file, rules: [], imports: [], physical: [], error: null };
+  const parsed: ParsedCss = { file, rules: [], imports: [], notFontFace: [], physical: [], error: null };
   const line = (node: { source?: { start?: { line: number } } }): number => (node.source?.start?.line ?? 1) + file.lineOffset;
   try {
-    postcss.parse(file.source, { from: file.path }).walk((node) => {
+    // No `from` and no previous map: the parser reads nothing from disk, and its messages name no path of the checker's.
+    const root = postcss.parse(file.source, { map: { prev: false } });
+    if (file.path.startsWith('fonts/')) {
+      for (const node of root.nodes) if (node.type !== 'comment' && !(node.type === 'atrule' && node.name.toLowerCase() === 'font-face')) parsed.notFontFace.push(line(node));
+    }
+    root.walk((node) => {
       if (node.type === 'atrule' && node.name.toLowerCase() === 'import') parsed.imports.push(line(node));
       if (node.type === 'rule' && !insideKeyframes(node)) parsed.rules.push({ selectors: resolvedSelectors(node), line: line(node) });
       if (node.type === 'decl') {
@@ -113,7 +120,8 @@ function parseCss(file: CssSource): ParsedCss {
       }
     });
   } catch (error) {
-    parsed.error = (error as Error).message.split('\n')[0] ?? 'the stylesheet does not parse';
+    const syntax = error as Error & { reason?: string; line?: number };
+    parsed.error = syntax.reason ? `${syntax.reason}${syntax.line ? ` at line ${syntax.line + file.lineOffset}` : ''}` : 'the stylesheet does not parse';
   }
   return parsed;
 }
@@ -170,6 +178,9 @@ export const cssScopedRule: Rule = {
       if (css.error) {
         findings.push(at(context, 'liquid/css-scoped', 'reject', where, null, `the stylesheet does not parse: ${css.error}`, 'Fix the CSS syntax.'));
         continue;
+      }
+      for (const line of css.notFontFace) {
+        findings.push(at(context, 'liquid/css-scoped', 'reject', where, line, 'a stylesheet under `fonts/` holds something other than `@font-face` rules', 'Keep only `@font-face` rules in `fonts/`; put every other rule in a stylesheet under `assets/`.'));
       }
       for (const line of css.imports) {
         findings.push(at(context, 'liquid/css-scoped', 'reject', where, line, '`@import` loads CSS the checker cannot see, so its selectors are unchecked', 'Put those rules in this file, or list the file as its own stylesheet.'));

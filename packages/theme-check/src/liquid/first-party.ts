@@ -23,3 +23,19 @@ export function markFirstParty(context: object, firstParty: boolean): void {
 export function isFirstParty(context: object): boolean {
   return getMark(context) === true;
 }
+
+/**
+ * Whether the context was loaded from an upload (`loadUploadContext`). Set by the loader, never read from the theme:
+ * an upload's `liquid.ts` is never read, and its CSS is every stylesheet it ships.
+ */
+const uploads = new WeakMap<object, boolean>();
+const setUpload = WeakMap.prototype.set.bind(uploads);
+const getUpload = WeakMap.prototype.get.bind(uploads);
+
+export function markUpload(context: object): void {
+  setUpload(context, true);
+}
+
+export function isUpload(context: object): boolean {
+  return getUpload(context) === true;
+}

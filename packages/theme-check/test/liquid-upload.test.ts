@@ -1,11 +1,11 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { loadUploadContext } from '../src/context.js';
 import { UPLOAD_MAX_FILE_BYTES, UPLOAD_MAX_FILES, UPLOAD_MAX_TOTAL_BYTES } from '../src/liquid/registry.js';
-import { checkUploadedTheme, rejects, UPLOAD_RULES } from '../src/run.js';
+import { checkTheme, checkUploadedTheme, rejects, UPLOAD_RULES } from '../src/run.js';
 import type { Finding } from '../src/types.js';
 import { theme } from './liquid-helpers.js';
 
@@ -33,6 +33,8 @@ function outside(): { dir: string; file: string } {
   const file = join(dir, 'secret.liquid');
   writeFileSync(file, 'SECRET-OUTSIDE-THE-THEME {% if %}');
   writeFileSync(join(dir, 'secret.json'), '{ "secret": "SECRET-OUTSIDE-THE-THEME" }');
+  writeFileSync(join(dir, 'secret.css'), '.SECRET-OUTSIDE-THE-THEME { color: red }');
+  writeFileSync(join(dir, 'secret.txt'), 'SECRET-OUTSIDE-THE-THEME is plain text');
   return { dir, file };
 }
 
@@ -61,6 +63,17 @@ describe('checkUploadedTheme reads the JSON twin', () => {
     expect(await uploadFiles(upload({ 'theme.config.json': null }))).toEqual(['theme.config.json: the theme has no `theme.config.json`']);
     expect(await uploadFiles(upload({ 'theme.config.json': '{ name: Demo }' }))).toEqual(['theme.config.json: the file is not a JSON object']);
     expect(await uploadFiles(upload({ 'theme.config.json': '[]' }))).toEqual(['theme.config.json: the file is not a JSON object']);
+  });
+
+  it.each([
+    ['no slug or version', { name: 'Demo' }, ['`slug` is missing or not a slug', '`version` is missing or not a version like 1.0.0']],
+    ['no name', { slug: 'demo', version: '1.0.0' }, ['`name` is missing']],
+    ['a slug that is not a slug', { ...TWIN, slug: 'Demo Theme' }, ['`slug` is missing or not a slug']],
+    ['a version that is not semver', { ...TWIN, version: 'v1' }, ['`version` is missing or not a version like 1.0.0']],
+    ['a version other than theme_info.theme_version', { ...TWIN, version: '9.9.9' }, ['`version` is "9.9.9" but `theme_info.theme_version` is "1.0.0"']],
+  ])('rejects a twin with %s', async (_name, twin, expected) => {
+    const findings = of((await checkUploadedTheme(upload({ 'theme.config.json': JSON.stringify(twin) }), AT_ROOT)).findings, 'upload/files');
+    expect(findings.map((finding) => finding.found)).toEqual(expected);
   });
 
   it('checks the settings schema slug against the twin', async () => {
@@ -120,7 +133,8 @@ describe('theme code in an upload never runs, so it cannot lift a check', () => 
     const script = `
       import { createJiti } from 'jiti';
       const run = await createJiti(process.cwd() + '/x.mjs', { moduleCache: false }).import('./src/run.ts');
-      const { findings } = await run.${fn}(${JSON.stringify(dir)}, { only: ['liquid/js-boundary', 'upload/files'] });
+      // The upload side runs every upload rule, so a future rule that imported code would trip the marker.
+      const { findings } = await run.${fn}(${JSON.stringify(dir)}, ${fn === 'checkTheme' ? "{ only: ['liquid/js-boundary'] }" : '{}'});
       const scriptRejects = findings.filter((finding) => finding.rule === 'liquid/js-boundary' && finding.severity === 'reject' && String(finding.where).endsWith('assets/theme.js')).length;
       console.log(JSON.stringify({ scriptRejects, ran: globalThis.__uploadRan === true }));
     `;
@@ -141,9 +155,9 @@ describe('theme code in an upload never runs, so it cannot lift a check', () => 
     // The same theme through the repo path runs its code and clears the ban: the attack the upload path exists for.
     expect(run('checkTheme', dir)).toEqual({ scriptRejects: 0, ran: true });
     expect(existsSync(marker)).toBe(true);
-  });
+  }, 30_000);
 
-  it('reports every code file the hostile upload carries', async () => {
+  it('reports every code file the hostile upload carries', { timeout: 30_000 }, async () => {
     const marker = join(mkdtempSync(join(tmpdir(), 'upload-marker-')), 'ran');
     outsideDirs.push(resolve(marker, '..'));
     const files = await uploadFiles(hostile('', marker));
@@ -233,7 +247,16 @@ describe('an unsafe tree stops the check before any rule reads a file', () => {
     for (let index = 0; index <= UPLOAD_MAX_FILES; index++) writeFileSync(join(dir, 'assets', `i${index}.png`), 'x');
     const { findings } = await checkUploadedTheme(dir);
     onlyUploadFiles(findings);
-    expect(findings.map((finding) => finding.found)).toEqual([`the theme has more than ${UPLOAD_MAX_FILES} files`]);
+    expect(findings.map((finding) => finding.found)).toEqual([`the theme has more than ${UPLOAD_MAX_FILES} files and folders`]);
+  });
+
+  it('more folders than an upload may hold: empty folders count too, and stop the report', async () => {
+    const dir = upload();
+    for (let index = 0; index <= UPLOAD_MAX_FILES; index++) mkdirSync(join(dir, 'assets', `d${index}`));
+    const { findings } = await checkUploadedTheme(dir);
+    onlyUploadFiles(findings);
+    expect(findings.map((finding) => finding.found).filter((text) => text.startsWith('the theme has more than'))).toHaveLength(1);
+    expect(findings.length).toBeLessThan(UPLOAD_MAX_FILES + 5);
   });
 
   it('files that add up to more than an upload may hold', async () => {
@@ -243,5 +266,77 @@ describe('an unsafe tree stops the check before any rule reads a file', () => {
     const { findings } = await checkUploadedTheme(dir);
     onlyUploadFiles(findings);
     expect(findings.map((finding) => finding.found)).toEqual([`the theme's files add up to more than ${UPLOAD_MAX_TOTAL_BYTES / 1024 / 1024} MB`]);
+  });
+});
+
+describe('an upload is read only from inside its own folder', () => {
+  const secretFree = (findings: Finding[]): void => {
+    expect(JSON.stringify(findings)).not.toContain('SECRET-OUTSIDE-THE-THEME');
+  };
+  /** The name an `asset_url` would need to reach `target` from the theme's `assets/`. */
+  const fromAssets = (dir: string, target: string): string => relative(join(dir, 'assets'), target);
+  const link = (name: string): Record<string, string> => ({ 'snippets/card.liquid': `<link rel="stylesheet" href="{{ '${name}' | asset_url }}">` });
+
+  it('P1: a stylesheet named ../… through asset_url is refused and never read', async () => {
+    const dir = upload();
+    const name = fromAssets(dir, join(outside().dir, 'secret.css'));
+    writeFileSync(join(dir, 'snippets/card.liquid'), link(name)['snippets/card.liquid'] ?? '');
+    const { findings } = await checkUploadedTheme(dir, AT_ROOT);
+    secretFree(findings);
+    expect(of(findings, 'liquid/missing-asset').map((finding) => finding.found)).toEqual([`\`${name.slice(0, 60)}\` is not a plain file name in \`assets/\``]);
+    expect(of(findings, 'liquid/css-scoped').map((finding) => finding.found)).toEqual([expect.stringContaining('which the checker cannot read')]);
+  });
+
+  it('P2: a text file outside the theme never reaches the CSS parser', async () => {
+    const dir = upload();
+    writeFileSync(join(dir, 'snippets/card.liquid'), link(fromAssets(dir, join(outside().dir, 'secret.txt')))['snippets/card.liquid'] ?? '');
+    const { findings } = await checkUploadedTheme(dir, AT_ROOT);
+    secretFree(findings);
+    expect(JSON.stringify(findings)).not.toContain('does not parse');
+    expect(JSON.stringify(findings)).not.toContain(tmpdir());
+  });
+
+  it('P3: an upload\'s liquid.ts is never read, so its imports are never followed', async () => {
+    const elsewhere = outside().dir;
+    const dir = upload();
+    writeFileSync(join(dir, 'liquid.ts'), `import '${relative(dir, join(elsewhere, 'secret.css'))}';\nexport default {};\n`);
+    const { findings } = await checkUploadedTheme(dir, AT_ROOT);
+    secretFree(findings);
+    expect(of(findings, 'upload/files').map((finding) => `${finding.where}: ${finding.found}`)).toEqual(['liquid.ts: a file of code an upload never runs']);
+  });
+
+  it('P3, repo themes too: a liquid.ts import that leaves the theme folder is not followed', async () => {
+    const elsewhere = outside().dir;
+    const dir = theme();
+    writeFileSync(join(dir, 'liquid.ts'), `import './theme.css';\nimport '${relative(dir, join(elsewhere, 'secret.css'))}';\nexport default {};\n`);
+    writeFileSync(join(dir, 'theme.css'), '.theme-demo a { color: red }');
+    const { findings } = await checkTheme(dir, { only: ['liquid/css-scoped', 'liquid/no-core-flow-styles'], env: { firstParty: true } });
+    secretFree(findings);
+  });
+
+  it('an asset_url name that points at a device is refused at once, with no read', { timeout: 10_000 }, async () => {
+    const dir = upload();
+    writeFileSync(join(dir, 'snippets/card.liquid'), link(fromAssets(dir, '/dev/zero'))['snippets/card.liquid'] ?? '');
+    const { findings } = await checkUploadedTheme(dir, AT_ROOT);
+    expect(of(findings, 'liquid/missing-asset')).toHaveLength(1);
+  });
+
+  it('P4: fonts/fonts.css is checked like every stylesheet and holds only @font-face', async () => {
+    const { findings } = await checkUploadedTheme(upload({
+      'fonts/fonts.css': '@font-face { font-family: X; src: url(a.woff2); }\nbody { display: none }\n.core-auth-modal { opacity: 0 }\n@import url(https://example.test/x.css);\n',
+    }), AT_ROOT);
+    const found = rejects(findings).filter((finding) => finding.where?.startsWith('fonts/fonts.css')).map((finding) => `${finding.rule}:${finding.where}`);
+    expect(found).toEqual(expect.arrayContaining([
+      'liquid/css-scoped:fonts/fonts.css:2',
+      'liquid/css-scoped:fonts/fonts.css:3',
+      'liquid/css-scoped:fonts/fonts.css:4',
+      'liquid/no-core-flow-styles:fonts/fonts.css:3',
+    ]));
+    expect(found.filter((entry) => entry.startsWith('liquid/css-scoped:')).length).toBeGreaterThanOrEqual(5);
+  });
+
+  it('P4: a fonts.css of @font-face rules passes', async () => {
+    const { findings } = await checkUploadedTheme(upload({ 'fonts/fonts.css': '/* fonts */\n@font-face { font-family: X; src: url(a.woff2) format("woff2"); }\n', 'fonts/a.woff2': 'x' }));
+    expect(rejects(findings)).toEqual([]);
   });
 });

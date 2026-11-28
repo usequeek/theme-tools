@@ -1,9 +1,9 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { toLiquidHtmlAST } from '@shopify/liquid-html-parser';
 import { finding, type Finding, type Severity, type ThemeContext } from '../types.js';
-import { isFirstParty } from './first-party.js';
-import { SCRIPT_EXTENSION } from './registry.js';
+import { isFirstParty, isUpload } from './first-party.js';
+import { SCRIPT_EXTENSION, UPLOAD_NAME } from './registry.js';
 
 /** The public description of every `liquid/*` rule; each finding links to its heading. */
 export const LIQUID_DOCS = 'https://github.com/usequeek/theme-tools/blob/main/packages/theme-check/README.md';
@@ -149,14 +149,20 @@ function slugOf(context: ThemeContext): string {
   return context.slug;
 }
 
-/** The CSS a Liquid build ships: the files its repo entry imports, or everything under `assets/`. */
+/**
+ * The CSS a Liquid build ships: the files its repo entry imports, or every stylesheet under `assets/` and `fonts/`.
+ * An upload's `liquid.ts` is never read (it is rejected as code), so an upload's CSS is always every stylesheet.
+ * An import that leaves the theme folder is not followed.
+ */
 function cssPaths(context: ThemeContext): string[] {
-  const entry = context.read('liquid.ts');
+  const entry = isUpload(context) ? null : context.read('liquid.ts');
   if (entry !== null) {
-    const imports = [...entry.matchAll(/import\s+(?:[\w$*{}\s,]+\s+from\s+)?['"](\.[^'"?]+\.css)(?:\?[^'"]*)?['"]/g)].map((match) => resolve(context.dir, match[1] ?? ''));
-    return imports.filter((path) => existsSync(path)).map((path) => relative(context.dir, path).replace(/\\/g, '/'));
+    const imports = [...entry.matchAll(/import\s+(?:[\w$*{}\s,]+\s+from\s+)?['"](\.[^'"?]+\.css)(?:\?[^'"]*)?['"]/g)]
+      .map((match) => relative(context.dir, resolve(context.dir, match[1] ?? '')).replace(/\\/g, '/'));
+    return imports.filter((path) => !path.startsWith('..') && context.exists(path));
   }
-  const files = listAll(join(context.dir, 'assets'), (name) => name.endsWith('.css')).map((path) => `assets/${path}`);
+  const css = (folder: string): string[] => listAll(join(context.dir, folder), (name) => name.endsWith('.css')).map((path) => `${folder}/${path}`);
+  const files = [...css('assets'), ...css('fonts')];
   return context.exists('theme.css') ? ['theme.css', ...files] : files;
 }
 
@@ -169,12 +175,17 @@ export function liquidTheme(context: ThemeContext): LiquidTheme {
   for (const dir of LIQUID_DIRS) {
     for (const entry of list(join(context.dir, dir)).filter((name) => name.endsWith('.liquid')).sort()) {
       const path = `${dir}/${entry}`;
-      const source = readFileSync(join(context.dir, path), 'utf8');
+      const source = context.read(path);
+      if (source === null) continue;
       files.push({ path, dir, name: entry.replace(/\.liquid$/, ''), source, ...parse(source) });
     }
   }
 
-  const read = (paths: string[]): AssetFile[] => paths.filter((path) => existsSync(join(context.dir, path))).map((path) => ({ path, source: readFileSync(join(context.dir, path), 'utf8') }));
+  // Every read goes through the context: on an upload that refuses `..`, links in any path part and oversized files.
+  const read = (paths: string[]): AssetFile[] => paths.flatMap((path) => {
+    const source = context.read(path);
+    return source === null ? [] : [{ path, source }];
+  });
   const linked = linkedStylesheets(files);
   const cssFiles = files.length > 0 ? [...new Set([...cssPaths(context), ...linked.assets])] : [];
   const theme: LiquidTheme = {
@@ -213,7 +224,9 @@ function linkedStylesheets(files: LiquidFile[]): { assets: string[]; unreadable:
       if (!rel || (relText !== null && !/(?:^|\s)stylesheet(?:\s|$)/i.test(relText))) return;
       const href = attributesOf(node).find((attribute) => attributeName(attribute) === 'href');
       const name = href ? assetNameOf(href.value) : null;
-      if (name !== null) assets.add(`assets/${name}`);
+      // Only a plain file name in assets/ is followed: `../x` or `/dev/zero` would read outside the theme.
+      if (name !== null && UPLOAD_NAME.test(name)) assets.add(`assets/${name}`);
+      else if (name !== null) unreadable.push({ file: file.path, line: lineOf(file.source, node.position?.start ?? 0), href: name });
       else unreadable.push({ file: file.path, line: lineOf(file.source, node.position?.start ?? 0), href: href ? (staticText(href.value) ?? 'a computed address') : 'no href' });
     });
   }

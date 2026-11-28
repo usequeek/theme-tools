@@ -193,13 +193,13 @@ export const UPLOAD_FOLDERS = table<RegExp>({
   fonts: /(?:\.woff2|^fonts\.css)$/,
   demos: /\.(?:json|jpg)$/,
 });
-/** A file or folder name an upload may use: no leading dot (hidden), no space, slash or control character. */
+/** A plain file or folder name: no leading dot (hidden), no space, slash or control character. Every upload entry, and every `asset_url` name of any theme. */
 export const UPLOAD_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** Every file of an upload together, uncompressed. */
 export const UPLOAD_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 /** One file. Allure's largest Liquid-theme file is 297 KB (`demos/shoes.json`); a theme image belongs on the media CDN, not in the theme. */
 export const UPLOAD_MAX_FILE_BYTES = 5 * 1024 * 1024;
-/** Allure's Liquid theme is 120 files. */
+/** Files and folders together. Allure's Liquid theme is 120 files in 9 folders. */
 export const UPLOAD_MAX_FILES = 1000;
 
 /** Every file a browser could run as a script, in any case. */
