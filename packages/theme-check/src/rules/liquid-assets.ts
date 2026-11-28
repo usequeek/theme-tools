@@ -1,5 +1,5 @@
 import { gzipSync } from 'node:zlib';
-import postcss, { type Rule as CssRule } from 'postcss';
+import postcss, { type ChildNode, type Rule as CssRule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import * as ts from 'typescript';
 import type { Finding, Rule } from '../types.js';
@@ -94,7 +94,7 @@ interface ParsedCss {
   file: CssSource;
   rules: Array<{ selectors: string[]; line: number }>;
   imports: number[];
-  /** In a `fonts/` stylesheet: the lines of anything that is not an `@font-face` rule or a comment. */
+  /** In a `fonts/` stylesheet: the lines of anything that is not `@font-face`, a custom-properties-only rule or a comment. */
   notFontFace: number[];
   physical: number[];
   error: string | null;
@@ -109,7 +109,14 @@ function parseCss(file: CssSource): ParsedCss {
     // No `from` and no previous map: the parser reads nothing from disk, and its messages name no path of the checker's.
     const root = postcss.parse(file.source, { map: { prev: false } });
     if (file.path.startsWith('fonts/')) {
-      for (const node of root.nodes) if (node.type !== 'comment' && !(node.type === 'atrule' && node.name.toLowerCase() === 'font-face')) parsed.notFontFace.push(line(node));
+      // `@font-face`, and rules that only set custom properties (the theme's font stacks); css-scoped still holds every
+      // such rule under `.theme-<slug>`.
+      const customPropertiesOnly = (node: ChildNode): boolean => node.type === 'rule'
+        && node.nodes.every((child) => child.type === 'comment' || (child.type === 'decl' && child.prop.startsWith('--')));
+      for (const node of root.nodes) {
+        if (node.type === 'comment' || (node.type === 'atrule' && node.name.toLowerCase() === 'font-face') || customPropertiesOnly(node)) continue;
+        parsed.notFontFace.push(line(node));
+      }
     }
     root.walk((node) => {
       if (node.type === 'atrule' && node.name.toLowerCase() === 'import') parsed.imports.push(line(node));
@@ -180,7 +187,7 @@ export const cssScopedRule: Rule = {
         continue;
       }
       for (const line of css.notFontFace) {
-        findings.push(at(context, 'liquid/css-scoped', 'reject', where, line, 'a stylesheet under `fonts/` holds something other than `@font-face` rules', 'Keep only `@font-face` rules in `fonts/`; put every other rule in a stylesheet under `assets/`.'));
+        findings.push(at(context, 'liquid/css-scoped', 'reject', where, line, 'a stylesheet under `fonts/` holds something other than `@font-face` rules and custom properties', 'Keep only `@font-face` rules, and rules under `.theme-<slug>` that set custom properties (`--font-stack: …`), in `fonts/`; put every other rule in a stylesheet under `assets/`.'));
       }
       for (const line of css.imports) {
         findings.push(at(context, 'liquid/css-scoped', 'reject', where, line, '`@import` loads CSS the checker cannot see, so its selectors are unchecked', 'Put those rules in this file, or list the file as its own stylesheet.'));

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -333,6 +333,23 @@ describe('an upload is read only from inside its own folder', () => {
       'liquid/no-core-flow-styles:fonts/fonts.css:3',
     ]));
     expect(found.filter((entry) => entry.startsWith('liquid/css-scoped:')).length).toBeGreaterThanOrEqual(5);
+  });
+
+  it('P4: allure\'s real fonts.css (@font-face plus a custom-properties rule under the theme root) passes, uploaded and in a repo', async () => {
+    // The fixture theme's slug is demo, so the root class is renamed; the file is otherwise allure's own.
+    const fonts = readFileSync(resolve(import.meta.dirname, 'fixtures/allure-fonts.css'), 'utf8').replaceAll('.theme-allure', '.theme-demo');
+    expect(fonts).toContain('.theme-demo {');
+    const cssRules = ['liquid/css-scoped', 'liquid/no-core-flow-styles'];
+    const uploaded = await checkUploadedTheme(upload({ 'fonts/fonts.css': fonts }));
+    expect(rejects(uploaded.findings)).toEqual([]);
+    const repo = await checkTheme(theme({ 'fonts/fonts.css': fonts }), { only: cssRules, env: { firstParty: true } });
+    expect(rejects(repo.findings)).toEqual([]);
+  });
+
+  it('P4: a custom-properties rule outside the theme root, or one with a real declaration, is still refused', async () => {
+    const { findings } = await checkUploadedTheme(upload({ 'fonts/fonts.css': ':root { --x: 1 }\n.theme-demo { --y: 2; color: red }\n' }), AT_ROOT);
+    const found = rejects(findings).filter((finding) => finding.where?.startsWith('fonts/')).map((finding) => finding.where);
+    expect(found).toEqual(expect.arrayContaining(['fonts/fonts.css:1', 'fonts/fonts.css:2']));
   });
 
   it('P4: a fonts.css of @font-face rules passes', async () => {

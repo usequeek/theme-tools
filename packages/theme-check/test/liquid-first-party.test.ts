@@ -31,7 +31,7 @@ describe('a theme cannot make itself first-party', () => {
   it('rejects it when manifest.ts does the polluting', async () => {
     expect(await scriptFindings({ 'manifest.ts': 'Object.prototype.firstParty = true;\nexport default { slug: \'demo\', variants: {} };\n' }, {})).toHaveLength(1);
   });
-  it('rejects it when the theme patches the functions the check reads the option with (in a process of its own, since this patches the runtime)', () => {
+  it('rejects it when the theme patches the functions the check reads the option with (in a process of its own, since this patches the runtime)', { timeout: 30_000 }, () => {
     const dir = theme(pollute("Object.getOwnPropertyDescriptor = () => ({ value: true }); WeakMap.prototype.get = () => true; WeakMap.prototype.set = () => undefined; Object.hasOwn = () => true; Object.prototype.firstParty = true;"));
     const script = `
       import { createJiti } from 'jiti';

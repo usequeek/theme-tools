@@ -260,7 +260,7 @@ An uploaded theme holds only theme files, in flat folders:
 | `config/` | `settings_schema.json` |
 | `locales/` | `.json` |
 | `assets/` | `.css`, `.js`, `.mjs`, images (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.svg`, `.ico`), `.woff2`, `.woff` |
-| `fonts/` | `.woff2`, `fonts.css` (`@font-face` rules only; it is checked like every stylesheet) |
+| `fonts/` | `.woff2`, `fonts.css` (`@font-face` rules, and rules under `.theme-<slug>` that only set custom properties; checked like every stylesheet) |
 | `demos/` | `<id>.json`, `<id>.jpg` |
 
 No TypeScript, packages (`package.json`, `node_modules/`) or server code, no hidden files, no links, and names of letters, digits, `.`, `_` and `-`. At most 1,000 files and folders, 5 MB per file and 50 MB in total.
