@@ -89,6 +89,7 @@ Liquid files are read with an MIT-licensed Liquid and HTML parser, in strict mod
 | `liquid/announcement-class` | error | the announcement bar keeps a class containing `announcement` |
 | `liquid/product-marker` | error | every `products--*` section marks each product it draws |
 | `liquid/css-scoped` | error | every CSS selector sits under `.theme-<slug>` |
+| `liquid/style-vars` | error | `{% style %}` only in the layout, only `--custom: value` rules on the theme root |
 | `liquid/no-core-flow-styles` | error | no selector for checkout, sign-in or account markup |
 | `liquid/js-boundary` | error, warning | theme scripts stay out of tokens, cookies, checkout and account |
 | `liquid/cart-uses-api` | error | the cart changes only through `Queek.cart` or `data-queek-action` |
@@ -112,7 +113,7 @@ The renderer parses in strict mode and fails the whole section on a syntax error
 
 ### `liquid/unsupported-tag-filter`
 
-A tag or filter the renderer does not have fails the page. Tags there is no equivalent of: `include` (use `render`), `section`, `sections`, `content_for`, `form`, `paginate`, `layout`, `style`, `stylesheet`, `javascript`. Whole filter families that are not available: `color_*`, `font_*`, `payment_*`, `customer_*`. The finding suggests the nearest filter that exists.
+A tag or filter the renderer does not have fails the page. Tags there is no equivalent of: `include` (use `render`), `section`, `sections`, `content_for`, `form`, `paginate`, `layout`, `stylesheet`, `javascript`. Whole filter families that are not available: `color_*`, `font_*`, `payment_*`, `customer_*`. The finding suggests the nearest filter that exists.
 
 ### `liquid/reserved-word`
 
@@ -179,6 +180,10 @@ Queek counts the products a `products--*` section draws by counting `data-queek-
 ### `liquid/css-scoped`
 
 Theme CSS loads on every page, checkout and sign-in included. Every selector must therefore sit under `.theme-<slug>`, directly or inside `:where()` / `:is()`, so it cannot match outside the theme. The CSS read is what the repo entry `liquid.ts` imports (or else every file under `assets/`), every stylesheet a `<link rel="stylesheet" href="{{ 'x.css' | asset_url }}">` loads (a `rel` built with Liquid is read as `stylesheet`), and the text of every `<style>` element, with Liquid left out. A sibling combinator (`~`, `+`) right after the theme root reaches outside it, so it is an error. Nested rules are read as the browser reads them (`.a { body:has(&) {} }` styles `body`), and `@scope (.theme-x)` counts as the scope. `@import`, and a stylesheet loaded from a remote or computed address, load CSS the checker cannot see, so they are errors. Keyframes and font faces have no selectors of their own.
+
+### `liquid/style-vars`
+
+`{% style %}` is how the layout sets CSS variables from the store's settings; Queek puts the block in the head before first paint. It may appear in `layout/theme.liquid` only, and holds nothing but rules whose selector is `.theme-<slug>` and whose declarations are custom properties: `{% style %}.theme-x { --logo-h: {{ settings.header.logo_height | at_least: 16 | at_most: 120 }}px; }{% endstyle %}`. A value is letters, digits, spaces and `# % . , ( ) + - * /`: a number, a colour, a keyword, `calc()` or `var(--other)`; no `url()`, `image-set()`, `attr()`, quote, `;`, `:`, brace, `<`, `&`, backslash, `@` or comment, so a setting a merchant types cannot fetch anything, close the element or open another rule. Liquid tags such as `{% if %}` may shape the block. Queek rebuilds the block from the parts it recognises and drops the rest, so a hostile value costs only its own variable.
 
 ### `liquid/no-core-flow-styles`
 

@@ -170,7 +170,7 @@ describe('liquid/unsupported-tag-filter', () => {
   const rule = 'liquid/unsupported-tag-filter';
   it.each([
     ["{% include 'card' %}", 'include'], ["{% section 'x' %}", 'section'], ['{% form "cart" %}{% endform %}', 'form'],
-    ['{% paginate a by 3 %}{% endpaginate %}', 'paginate'], ['{% javascript %}x{% endjavascript %}', 'javascript'], ['{% style %}a{}{% endstyle %}', 'style'],
+    ['{% paginate a by 3 %}{% endpaginate %}', 'paginate'], ['{% javascript %}x{% endjavascript %}', 'javascript'],
     ['{% stylesheet %}a{}{% endstylesheet %}', 'stylesheet'], ['{% sections "header" %}', 'sections'],
   ])('flags %s', async (source, tag) => {
     const findings = await check({ 'snippets/card.liquid': source }, rule);
