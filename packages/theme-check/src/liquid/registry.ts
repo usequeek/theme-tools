@@ -16,7 +16,7 @@ export function table<T>(entries: Record<string, T>): Readonly<Record<string, T>
 export const TAGS: ReadonlySet<string> = new Set([
   'assign', 'capture', 'case', 'comment', 'cycle', 'decrement', 'doc', 'echo', 'for', 'if', 'ifchanged', 'increment',
   'liquid', 'raw', 'render', 'tablerow', 'unless', 'break', 'continue', '#',
-  'schema', 'island',
+  'schema', 'island', 'style',
 ]);
 
 /** Why a tag a theme author may know from elsewhere is not available here. */
@@ -28,7 +28,6 @@ export const UNSUPPORTED_TAG_REASONS = table<string>({
   form: 'There is no `form` tag. Cart changes go through `Queek.cart` or `data-queek-action`, and a plain `<form method="get">` works for search.',
   paginate: 'There is no `paginate` tag: the page object carries `pagination` with `next_url` and `previous_url` already worked out.',
   layout: 'A theme has one layout, `layout/theme.liquid`; there is no tag to pick another.',
-  style: 'Write the CSS in a file under `assets/` (scoped to `.theme-<slug>`); there is no `style` tag.',
   stylesheet: 'Write the CSS in a file under `assets/` (scoped to `.theme-<slug>`); there is no `stylesheet` tag.',
   javascript: 'Put the script in `assets/theme.js`; Queek loads it in the browser. There is no `javascript` tag and no inline script.',
 });

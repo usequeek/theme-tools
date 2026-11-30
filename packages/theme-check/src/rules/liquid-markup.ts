@@ -67,7 +67,7 @@ export const syntaxErrorRule: Rule = {
 
 export const unsupportedTagFilterRule = perFile(
   'liquid/unsupported-tag-filter',
-  'only the tags and filters the renderer has: no include, section, form, paginate, style, javascript or unknown filters',
+  'only the tags and filters the renderer has: no include, section, form, paginate, javascript or unknown filters',
   (context, file) => {
     const findings: Finding[] = [];
     walkFile(file, (node, ancestors) => {
@@ -488,6 +488,7 @@ export const layoutSingleRootRule: Rule = {
       && !(node.type === 'TextNode' && node.value.trim() === '')
       && !(node.type === 'LiquidRawTag' && node.name === 'comment')
       && !(node.type === 'LiquidTag' && SILENT_TOP_LEVEL_TAGS.has(node.name))
+      && !(node.type === 'LiquidRawTag' && node.name === 'style')
       && node.type !== 'HtmlComment');
     for (const node of loud) {
       findings.push(atNode(context, rule, 'reject', file, node, 'there is content outside the root element; the adapter keeps only the root', 'Move it inside the root element, or into the header or footer section.'));
@@ -714,9 +715,71 @@ export const imgWidthAndHeightRule = perFile('liquid/img-width-and-height', 'a l
   return findings;
 });
 
+// ---------------------------------------------------------------------------------------------------------------------
+// theme variables
+
+const STYLE_VAR_PROPERTY = /^--[a-z][a-z0-9-]{0,47}$/i;
+/** The alphabet of a value (colours, lengths, numbers, `calc()`, keywords, `var(--x)`); the storefront keeps the same one. */
+const STYLE_VAR_VALUE = /^[A-Za-z0-9 #%.,()+\-*/]{1,200}$/;
+const STYLE_VAR_FORBIDDEN = /url\s*\(|image\s*\(|image-set\s*\(|src\s*\(|attr\s*\(|env\s*\(|expression|\/\*|\*\//i;
+const PIECE = '\u0001';
+
+export const styleVarsRule: Rule = {
+  id: 'liquid/style-vars',
+  summary: '{% style %} only in layout/theme.liquid, holding only `.theme-<slug> { --name: value; }` rules with values from a short alphabet',
+  kind: 'static',
+  run(context) {
+    const theme = liquidTheme(context);
+    const findings: Finding[] = [];
+    for (const file of theme.files) {
+      if (!file.ast) continue;
+      const fail = (node: Node, message: string, fix: string): void => {
+        findings.push(atNode(context, 'liquid/style-vars', 'reject', file, node, message, fix));
+      };
+      walkFile(file, (node) => {
+        if (node.type !== 'LiquidRawTag' || node.name !== 'style') return;
+        if (file.path !== 'layout/theme.liquid') {
+          fail(node, '`{% style %}` is for the layout only: it sets the theme\'s variables from its settings', 'Move it to `layout/theme.liquid`, or write the rules in a stylesheet under `assets/`.');
+          return;
+        }
+        const body = String(node.body?.value ?? '');
+        // Liquid tags (`if`, `assign`) shape the block and print nothing themselves; an output is one value.
+        const text = body.replace(/\{%-?[\s\S]*?-?%\}/g, '').replace(/\{\{-?[\s\S]*?-?\}\}/g, PIECE);
+        const selector = `.theme-${theme.slug}`;
+        let rest = text;
+        const rules = /([^{}]*)\{([^{}]*)\}/g;
+        let count = 0;
+        for (const rule of text.matchAll(rules)) {
+          count += 1;
+          rest = rest.replace(rule[0], '');
+          if (rule[1].trim() !== selector) {
+            fail(node, `the \`{% style %}\` selector \`${rule[1].trim().slice(0, 60)}\` is not \`${selector}\`: this block sets variables on the theme root only`, `Write \`${selector} { --name: value; }\`; rules for the page go in a stylesheet under \`assets/\`.`);
+            continue;
+          }
+          for (const declaration of rule[2].split(';')) {
+            if (declaration.trim() === '') continue;
+            const colon = declaration.indexOf(':');
+            const property = colon < 0 ? '' : declaration.slice(0, colon).trim();
+            const value = colon < 0 ? '' : declaration.slice(colon + 1).trim().split(PIECE).join('0');
+            if (!STYLE_VAR_PROPERTY.test(property) || declaration.slice(0, colon).includes(PIECE)) {
+              fail(node, `\`${declaration.trim().slice(0, 60)}\` in \`{% style %}\` is not a custom property declaration`, 'Declare variables only: `--dx-logo-h: {{ settings.header.logo_height }}px;`.');
+            } else if (!STYLE_VAR_VALUE.test(value) || STYLE_VAR_FORBIDDEN.test(value)) {
+              fail(node, `the value of \`${property}\` holds something a variable value may not: only letters, digits, spaces and \`# % . , ( ) + - * /\`, no \`url()\`, \`image-set()\`, \`attr()\`, quote, \`;\`, \`:\`, \`{\`, \`}\`, \`<\`, \`&\`, \`\\\`, \`@\` or comment`, 'Pass a number, a colour or a keyword, and write the unit after the output: `{{ settings.size }}px`.');
+            }
+          }
+        }
+        if (count === 0 || rest.trim() !== '') {
+          fail(node, '`{% style %}` holds text outside a `.theme-<slug> { … }` rule', `Hold one rule, \`${selector} { --name: value; }\`.`);
+        }
+      });
+    }
+    return findings;
+  },
+};
+
 export const LIQUID_MARKUP_RULES: Rule[] = [
   syntaxErrorRule, unsupportedTagFilterRule, reservedWordRule, missingSnippetRule, missingAssetRule,
   jsonInAttributeRule, noInlineScriptRule, noRawTextInForeignRule, reservedAttributeRule,
   islandKnownRule, islandPlacementRule, layoutSingleRootRule, announcementClassRule, productMarkerRule,
-  maxFileSizeRule, nestingDepthRule, complexityRule, remoteAssetRule, imgWidthAndHeightRule,
+  maxFileSizeRule, nestingDepthRule, complexityRule, remoteAssetRule, imgWidthAndHeightRule, styleVarsRule,
 ];
