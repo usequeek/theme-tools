@@ -5,6 +5,7 @@ import { join, relative, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { loadUploadContext } from '../src/context.js';
 import { UPLOAD_MAX_FILE_BYTES, UPLOAD_MAX_FILES, UPLOAD_MAX_TOTAL_BYTES } from '../src/liquid/registry.js';
+import { readLiquidTheme } from '../src/liquid/manifest.js';
 import { checkTheme, checkUploadedTheme, rejects, UPLOAD_RULES } from '../src/run.js';
 import type { Finding } from '../src/types.js';
 import { theme } from './liquid-helpers.js';
@@ -355,5 +356,21 @@ describe('an upload is read only from inside its own folder', () => {
   it('P4: a fonts.css of @font-face rules passes', async () => {
     const { findings } = await checkUploadedTheme(upload({ 'fonts/fonts.css': '/* fonts */\n@font-face { font-family: X; src: url(a.woff2) format("woff2"); }\n', 'fonts/a.woff2': 'x' }));
     expect(rejects(findings)).toEqual([]);
+  });
+});
+
+describe('readLiquidTheme builds an uploaded theme\'s manifest from its files alone', () => {
+  it('reads every variant section schema of the clean upload, with no theme code', async () => {
+    const dir = upload();
+    expect(rejects((await checkUploadedTheme(dir)).findings)).toEqual([]);
+    const { manifest } = readLiquidTheme(dir, 'demo');
+    const scopes = Object.keys(manifest.variants);
+    expect(scopes.length).toBeGreaterThan(0);
+    for (const scope of scopes) {
+      for (const variant of manifest.variants[scope]) {
+        expect(typeof variant.id).toBe('string');
+        expect(typeof variant.fields).toBe('object');
+      }
+    }
   });
 });

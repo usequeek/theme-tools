@@ -12,6 +12,17 @@ export {
 export { loadContext, loadUploadContext, localEnv, CONTRACT_URL } from './context.js';
 // What an uploaded theme may hold (G8), checked before any rule reads a file.
 export { uploadFilesRule, scanUpload, type UploadProblem } from './rules/upload.js';
+export {
+  readLiquidTheme,
+  isLiquidTheme,
+  liquidClientMeta,
+  readSectionSchema,
+  fieldsOf,
+  variantOf,
+  type LiquidSchemaSetting,
+  type LiquidSectionSchema,
+  type LiquidThemeFiles,
+} from './liquid/manifest.js';
 export { UPLOAD_CONFIG_FILE, UPLOAD_ROOT_FILES, UPLOAD_FOLDERS, UPLOAD_MAX_FILES, UPLOAD_MAX_FILE_BYTES, UPLOAD_MAX_TOTAL_BYTES } from './liquid/registry.js';
 export { formatJson, formatGithubActions, formatStylish, summarize, levelOf, fileOf, jsonReport, type JsonFinding, type JsonReport, type Level, type Summary } from './format.js';
 export {
