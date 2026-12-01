@@ -157,37 +157,30 @@ export function confirmationOf(payload: unknown): Confirmation | null {
 export interface Business {
   p_id: string;
   name: string;
-  /** `live`, `dev`, or `unknown` when the host does not say. */
+  /** `live` or `dev`; `unknown` only while a host does not send `kind`. */
   kind: 'live' | 'dev' | 'unknown';
 }
 
-const kindOf = (row: Record<string, unknown>): Business['kind'] => {
-  const word = [row.kind, row.type, row.mode, row.environment, row.status_kind].find((value) => typeof value === 'string');
-  if (typeof word === 'string') {
-    const lower = word.toLowerCase();
-    if (lower.includes('dev') || lower.includes('test')) return 'dev';
-    if (lower.includes('live')) return 'live';
-  }
-  if (row.is_dev_store === true || row.is_test === true || row.dev_store === true || row.test === true) return 'dev';
-  if (row.is_live === true || row.live === true) return 'live';
-  if (row.is_dev_store === false || row.is_test === false) return 'live';
-  return 'unknown';
-};
+export interface BusinessPage {
+  stores: Business[];
+  hasMore: boolean;
+}
 
-/** The stores out of a `list_my_businesses` result, whichever envelope the host wraps them in. */
-export function businessesOf(payload: unknown): Business[] {
+/** One page of `list_my_businesses`: `{data: [{p_id, name, kind, …}], has_more}`. */
+export function businessesOf(payload: unknown): BusinessPage {
   const record = asRecord(payload);
-  const rows = Array.isArray(payload)
-    ? payload
-    : [record?.businesses, record?.stores, record?.data, record?.items, record?.vendors].find((value) => Array.isArray(value)) ?? [];
+  const rows = Array.isArray(record?.data) ? (record.data as unknown[]) : [];
   const stores: Business[] = [];
-  for (const entry of rows as unknown[]) {
+  for (const entry of rows) {
     const row = asRecord(entry);
-    const id = row?.p_id ?? row?.id;
-    if (!row || (typeof id !== 'string' && typeof id !== 'number')) continue;
-    stores.push({ p_id: String(id), name: typeof row.name === 'string' ? row.name : String(id), kind: kindOf(row) });
+    if (!row || (typeof row.p_id !== 'number' && typeof row.p_id !== 'string')) continue;
+    stores.push({
+      p_id: String(row.p_id),
+      name: typeof row.name === 'string' ? row.name : String(row.p_id),
+      kind: row.kind === 'live' || row.kind === 'dev' ? row.kind : 'unknown',
+    });
   }
-  return stores;
+  return { stores, hasMore: record?.has_more === true };
 }
 
 export const EXIT_NEEDS_APPROVAL = 3;
@@ -203,39 +196,38 @@ const realClock: WaitClock = { now: () => Date.now(), sleep: (ms) => new Promise
 export const CONFIRM_POLL_MS = 3000;
 export const CONFIRM_MAX_MS = 10 * 60_000;
 
-const PENDING_WORDS = new Set(['pending', 'awaiting', 'awaiting_confirmation', 'waiting', 'open', 'created', 'queued', 'processing', 'running', 'in_progress']);
-const DONE_WORDS = new Set(['approved', 'confirmed', 'completed', 'complete', 'done', 'executed', 'succeeded', 'success']);
-
 export interface ConfirmationResult {
-  outcome: 'approved' | 'not_approved' | 'timed_out';
+  outcome: 'approved' | 'needs_more' | 'not_approved' | 'timed_out';
+  /** The final `confirmation_status` result. */
   payload: unknown;
+  /** `status` when the host sent one; the word to print for a refusal. */
+  status: string | null;
 }
 
 /**
  * Poll `confirmation_status` until the person has pressed (or refused) the
- * link, for at most ten minutes. The original tool is never called again: a
- * second call would open a second approval for the same action.
+ * link, for at most ten minutes. `pending` and `executing` keep waiting;
+ * `confirmed` is done; `needs_more` means a further approval is required
+ * (its link is in `next_confirm_url`); anything else is a refusal. The
+ * original tool is never called again: a second call would open a second
+ * approval for the same action.
  */
 export async function waitForConfirmation(
   poll: () => Promise<ToolOutcome>,
-  tick: () => void,
   clock: WaitClock = realClock,
   intervalMs: number = CONFIRM_POLL_MS,
   maxMs: number = CONFIRM_MAX_MS,
 ): Promise<ConfirmationResult> {
   const deadline = clock.now() + maxMs;
-  let last: unknown = null;
   for (;;) {
     const result = await poll();
-    last = result.payload;
-    if (result.isError) return { outcome: 'not_approved', payload: last };
-    const record = asRecord(last);
-    const word = [record?.status, record?.state, record?.outcome, asRecord(record?.pending)?.status].find((value) => typeof value === 'string');
-    const state = typeof word === 'string' ? word.toLowerCase() : null;
-    if (record?.done === true || record?.completed === true || (state !== null && DONE_WORDS.has(state))) return { outcome: 'approved', payload: last };
-    if (state !== null && !PENDING_WORDS.has(state)) return { outcome: 'not_approved', payload: last };
-    if (clock.now() + intervalMs > deadline) return { outcome: 'timed_out', payload: last };
-    tick();
+    const record = asRecord(result.payload);
+    const status = typeof record?.status === 'string' ? record.status : null;
+    if (result.isError || record?.ok === false) return { outcome: 'not_approved', payload: result.payload, status };
+    if (status === 'confirmed') return { outcome: 'approved', payload: result.payload, status };
+    if (status === 'needs_more') return { outcome: 'needs_more', payload: result.payload, status };
+    if (status !== 'pending' && status !== 'executing') return { outcome: 'not_approved', payload: result.payload, status };
+    if (clock.now() + intervalMs > deadline) return { outcome: 'timed_out', payload: result.payload, status };
     await clock.sleep(intervalMs);
   }
 }

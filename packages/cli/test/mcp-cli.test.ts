@@ -9,7 +9,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { DeveloperApi, type FetchImpl } from '../src/lib/app-api.js';
 import { LOGIN_SCOPE } from '../src/lib/app-auth.js';
 import { canOpenBrowser } from '../src/lib/app-session.js';
-import { chooseStore, runCall } from '../src/lib/mcp-command.js';
+import { chooseStore, listBusinesses, runCall } from '../src/lib/mcp-command.js';
 import { businessesOf, confirmationOf, QueekMcp, STORE_HEADER, type WaitClock } from '../src/lib/queek-mcp.js';
 import { readDefaultStore, writeDefaultStore } from '../src/lib/store-config.js';
 
@@ -80,7 +80,8 @@ async function connect(store?: string, source = tokens()): Promise<QueekMcp> {
   return mcp;
 }
 
-const STORES = { businesses: [{ p_id: 1095, name: 'Mama Put', is_dev_store: false }, { p_id: 2200, name: 'Demo', is_dev_store: true }] };
+const ROWS = [{ p_id: 1095, name: 'Mama Put', status: 'active', access: 'owner', kind: 'live' }, { p_id: 2200, name: 'Demo', status: 'active', access: 'owner', kind: 'dev' }];
+const STORES = { data: ROWS, has_more: false };
 const logs = (): { lines: string[]; io: { logError: (line: string) => void } } => {
   const lines: string[] = [];
   return { lines, io: { logError: (line) => lines.push(line) } };
@@ -92,18 +93,39 @@ const instantClock = (): WaitClock & { slept: number[] } => {
 };
 
 describe('stores', () => {
-  it('reads the stores out of list_my_businesses: p_id, name, live or dev', async () => {
-    expect(businessesOf(STORES)).toEqual([
-      { p_id: '1095', name: 'Mama Put', kind: 'live' },
-      { p_id: '2200', name: 'Demo', kind: 'dev' },
-    ]);
-    expect(businessesOf([{ id: 7, name: 'X', kind: 'dev' }])).toEqual([{ p_id: '7', name: 'X', kind: 'dev' }]);
-    expect(businessesOf({ nothing: true })).toEqual([]);
+  it('reads one page of list_my_businesses: p_id, name, kind, has_more', async () => {
+    expect(businessesOf(STORES)).toEqual({
+      stores: [{ p_id: '1095', name: 'Mama Put', kind: 'live' }, { p_id: '2200', name: 'Demo', kind: 'dev' }],
+      hasMore: false,
+    });
+    expect(businessesOf({ data: [{ p_id: 7, name: 'X' }], has_more: true })).toEqual({ stores: [{ p_id: '7', name: 'X', kind: 'unknown' }], hasMore: true });
+    expect(businessesOf({ businesses: ROWS })).toEqual({ stores: [], hasMore: false });
+  });
+
+  it('fetches every page, stopping when has_more is false', async () => {
+    const pages: unknown[] = [];
+    state.handlers.list_my_businesses = (args) => {
+      pages.push(args.page);
+      return args.page === 1 ? { data: [ROWS[0]], has_more: true } : { data: [ROWS[1]], has_more: false };
+    };
+    const mcp = await connect();
+    expect((await listBusinesses(mcp)).map((store) => store.p_id)).toEqual(['1095', '2200']);
+    expect(pages).toEqual([1, 2]);
+    await mcp.close();
+  });
+
+  it('stops at 20 pages even if the host keeps saying has_more', async () => {
+    let calls = 0;
+    state.handlers.list_my_businesses = () => ({ data: [ROWS[0]], has_more: (calls += 1) > 0 });
+    const mcp = await connect();
+    expect(await listBusinesses(mcp)).toHaveLength(20);
+    expect(calls).toBe(20);
+    await mcp.close();
   });
 
   it('auto-picks the only store, never a guess among several', async () => {
     isolatedHome();
-    state.handlers.list_my_businesses = () => ({ businesses: [STORES.businesses[0]] });
+    state.handlers.list_my_businesses = () => ({ data: [ROWS[0]], has_more: false });
     const one = await connect();
     expect(await chooseStore(one, undefined)).toBe('1095');
     await one.close();
@@ -209,15 +231,20 @@ describe('confirmation', () => {
     await mcp.close();
   });
 
-  it('--wait polls confirmation_status until approved, never re-calling the tool', async () => {
+  const status = (body: Record<string, unknown>): Record<string, unknown> => ({ ok: true, code: 'abc', title: 'Refund', body: '', tone: 'neutral', expires_at: null, result_summary: null, confirm_url: PENDING.confirm_url, ...body });
+
+  it('--wait polls pending and executing until confirmed, never re-calling the tool', async () => {
     isolatedHome();
+    const answers = [status({ status: 'pending' }), status({ status: 'executing' }), status({ status: 'confirmed', result_summary: 'Refunded 1 order.' })];
     let polls = 0;
     state.handlers.refund_order = () => PENDING;
-    state.handlers.confirmation_status = () => (++polls < 3 ? { status: 'pending' } : { status: 'approved', result: { refunded: true } });
+    state.handlers.confirmation_status = () => answers[polls++];
     const mcp = await connect();
     const clock = instantClock();
-    const result = await runCall(mcp, { tool: 'refund_order', args: {}, store: '1095', wait: true }, logs().io, clock);
-    expect(result).toEqual({ payload: { status: 'approved', result: { refunded: true } }, exit: 0 });
+    const { lines, io } = logs();
+    const result = await runCall(mcp, { tool: 'refund_order', args: {}, store: '1095', wait: true }, io, clock);
+    expect(result).toEqual({ payload: answers[2], exit: 0 });
+    expect(lines).toContain('Done: Refunded 1 order.');
     expect(state.seen.filter((call) => call.tool === 'refund_order')).toHaveLength(1);
     const polled = state.seen.filter((call) => call.tool === 'confirmation_status');
     expect(polled).toHaveLength(3);
@@ -226,10 +253,36 @@ describe('confirmation', () => {
     await mcp.close();
   });
 
-  it('--wait: a refused or expired approval exits 4', async () => {
+  it('--wait: needs_more prints the next link and exits 3', async () => {
+    isolatedHome();
+    const answer = status({ status: 'needs_more', next_confirm_url: 'https://dash.queek.test/ai/confirm?c=def' });
+    state.handlers.refund_order = () => PENDING;
+    state.handlers.confirmation_status = () => answer;
+    const mcp = await connect();
+    const { lines, io } = logs();
+    const result = await runCall(mcp, { tool: 'refund_order', args: {}, store: '1095', wait: true }, io, instantClock());
+    expect(result).toEqual({ payload: answer, exit: 3 });
+    expect(lines.join('\n')).toContain('Approve this too: https://dash.queek.test/ai/confirm?c=def');
+    expect(state.seen.filter((call) => call.tool === 'refund_order')).toHaveLength(1);
+    await mcp.close();
+  });
+
+  it.each(['cancelled', 'expired', 'failed', 'something_new'])('--wait: %s exits 4 with the status printed', async (word) => {
     isolatedHome();
     state.handlers.refund_order = () => PENDING;
-    state.handlers.confirmation_status = () => ({ status: 'expired' });
+    state.handlers.confirmation_status = () => status({ status: word });
+    const mcp = await connect();
+    const { lines, io } = logs();
+    const result = await runCall(mcp, { tool: 'refund_order', args: {}, store: '1095', wait: true }, io, instantClock());
+    expect(result.exit).toBe(4);
+    expect(lines.join('\n')).toContain(`Not approved: ${word}.`);
+    await mcp.close();
+  });
+
+  it('--wait: an unavailable status (ok:false) exits 4', async () => {
+    isolatedHome();
+    state.handlers.refund_order = () => PENDING;
+    state.handlers.confirmation_status = () => ({ ok: false, error: 'not_found' });
     const mcp = await connect();
     const result = await runCall(mcp, { tool: 'refund_order', args: {}, store: '1095', wait: true }, logs().io, instantClock());
     expect(result.exit).toBe(4);
@@ -239,7 +292,7 @@ describe('confirmation', () => {
   it('--wait gives up after ten minutes with exit 3 and says how to check later', async () => {
     isolatedHome();
     state.handlers.refund_order = () => PENDING;
-    state.handlers.confirmation_status = () => ({ status: 'pending' });
+    state.handlers.confirmation_status = () => status({ status: 'pending' });
     const mcp = await connect();
     const clock = instantClock();
     const { lines, io } = logs();

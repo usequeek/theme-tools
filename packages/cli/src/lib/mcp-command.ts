@@ -19,11 +19,19 @@ export async function openMcp(io: FlowIO, clientVersion: string, store?: string)
   return mcp;
 }
 
-/** The person's stores, via the `list_my_businesses` tool (no store needed). */
+const MAX_STORE_PAGES = 20;
+
+/** The person's stores, every page of the `list_my_businesses` tool (no store needed). */
 export async function listBusinesses(mcp: QueekMcp): Promise<Business[]> {
-  const result = await mcp.call('list_my_businesses', {});
-  if (result.isError) throw new Error(`Queek could not list your stores: ${typeof result.payload === 'string' ? result.payload : JSON.stringify(result.payload)}`);
-  return businessesOf(result.payload);
+  const stores: Business[] = [];
+  for (let page = 1; page <= MAX_STORE_PAGES; page += 1) {
+    const result = await mcp.call('list_my_businesses', { page });
+    if (result.isError) throw new Error(`Queek could not list your stores: ${typeof result.payload === 'string' ? result.payload : JSON.stringify(result.payload)}`);
+    const got = businessesOf(result.payload);
+    stores.push(...got.stores);
+    if (!got.hasMore) break;
+  }
+  return stores;
 }
 
 export const describeStores = (stores: Business[]): string => stores.map((store) => `  ${store.p_id}  ${store.name}`).join('\n');
@@ -96,7 +104,20 @@ export async function runCall(mcp: QueekMcp, options: CallOptions, io: Pick<Flow
   }
   io.logError('Waiting for your approval (up to 10 minutes)…');
   const { code } = confirmation;
-  const result = await waitForConfirmation(() => mcp.call('confirmation_status', { code, store: args.store }), () => undefined, clock);
-  if (result.outcome === 'timed_out') io.logError(`No answer after 10 minutes. Check later with: queek call confirmation_status '{"code":"${code}"}'`);
-  return { payload: result.payload, exit: result.outcome === 'approved' ? 0 : result.outcome === 'timed_out' ? EXIT_NEEDS_APPROVAL : EXIT_NOT_APPROVED };
+  const result = await waitForConfirmation(() => mcp.call('confirmation_status', { code, store: args.store }), clock);
+  const record = result.payload !== null && typeof result.payload === 'object' ? (result.payload as Record<string, unknown>) : {};
+  if (result.outcome === 'approved') {
+    if (typeof record.result_summary === 'string' && record.result_summary !== '') io.logError(`Done: ${record.result_summary}`);
+    return { payload: result.payload, exit: 0 };
+  }
+  if (result.outcome === 'needs_more') {
+    io.logError(`This needs one more approval. Approve this too: ${typeof record.next_confirm_url === 'string' ? record.next_confirm_url : '(the host sent no link)'}`);
+    return { payload: result.payload, exit: EXIT_NEEDS_APPROVAL };
+  }
+  if (result.outcome === 'timed_out') {
+    io.logError(`No answer after 10 minutes. Check later with: queek call confirmation_status '{"code":"${code}"}'`);
+    return { payload: result.payload, exit: EXIT_NEEDS_APPROVAL };
+  }
+  io.logError(`Not approved: ${result.status ?? 'the host gave no status'}.`);
+  return { payload: result.payload, exit: EXIT_NOT_APPROVED };
 }
