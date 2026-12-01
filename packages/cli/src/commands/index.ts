@@ -25,6 +25,11 @@ import AppIcon from './app/icon.js';
 import AppInstall from './app/install.js';
 import AppEnvPull from './app/env/pull.js';
 import AppReviewReply from './app/review/reply.js';
+import Call from './call.js';
+import Store from './store/index.js';
+import StoreUse from './store/use.js';
+import Stores from './stores.js';
+import Tools from './tools.js';
 import DevStoreList from './dev-store/list.js';
 import DevStoreCreate from './dev-store/create.js';
 import DevStoreTestData from './dev-store/test-data.js';
@@ -65,6 +70,11 @@ export const COMMANDS = {
   'app:install': AppInstall,
   'app:env:pull': AppEnvPull,
   'app:review:reply': AppReviewReply,
+  call: Call,
+  store: Store,
+  'store:use': StoreUse,
+  stores: Stores,
+  tools: Tools,
   'dev-store:list': DevStoreList,
   'dev-store:create': DevStoreCreate,
   'dev-store:test-data': DevStoreTestData,

@@ -1,13 +1,13 @@
 import { Flags } from '@oclif/core';
 import { DeveloperApi } from '../../lib/app-api.js';
 import { apiBase } from '../../lib/app-auth.js';
-import { browserLogin, deviceLogin } from '../../lib/app-session.js';
+import { browserLogin, canOpenBrowser, deviceLogin } from '../../lib/app-session.js';
 import { BaseCommand } from '../../lib/base-command.js';
 
 export default class AuthLogin extends BaseCommand {
-  static override summary = 'Log in as a Queek developer (usually automatic — commands sign in when needed).';
+  static override summary = 'Log in to Queek (developers and store owners; usually automatic).';
 
-  static override description = `Opens the browser to approve a person-scoped developer-cli session via the reused connector OAuth machinery — no pasted secrets. In a shell that cannot open a browser (SSH/CI), use --device: approve the shown code on the verification page instead. CI uses QUEEK_APP_AUTOMATION_TOKEN and never logs in.`;
+  static override description = `One approval signs you in as yourself, for the app commands and for your stores (queek stores, queek call). It opens the browser; with no terminal or no browser here (a sandbox, SSH, CI) it shows a code to approve on the verification page instead, or use --device to ask for that. You pick the stores and whether live stores may be changed on the approval page. No pasted secrets. CI uses QUEEK_APP_AUTOMATION_TOKEN and never logs in.`;
 
   static override examples = ['<%= config.bin %> <%= command.id %>', '<%= config.bin %> <%= command.id %> --device'];
 
@@ -27,8 +27,11 @@ export default class AuthLogin extends BaseCommand {
       debug: (line: string) => this.debug(line),
     };
 
-    const useDevice = flags.device || !process.stdin.isTTY;
-    if (useDevice) return { stored: await deviceLogin(api, io) };
+    if (flags.device) return { stored: await deviceLogin(api, io) };
+    if (!canOpenBrowser()) {
+      io.log('No browser to open here, so this uses a device code.');
+      return { stored: await deviceLogin(api, io) };
+    }
 
     try {
       return { stored: await browserLogin(api, base, io) };

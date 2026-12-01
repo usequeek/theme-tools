@@ -147,6 +147,28 @@ queek theme init my-theme --templates laundry,foods --primary laundry --tags min
 | `--force` | Allow a folder that is not empty. |
 | `--template <source>` | Another starter: a giget source or a local folder. |
 
+## Your stores from the terminal (`queek auth login`, `queek stores`, `queek call …`)
+
+One sign-in works for everyone, developer or store owner. You approve it once in the
+browser (or with a code when this shell has no browser: a sandbox, SSH, CI) and pick
+there which stores it covers and whether live stores may be changed.
+
+```bash
+queek auth login                  # one approval; --device forces the code flow
+queek stores                      # p_id, name and live/dev for each store
+queek store use 1095              # the default store (one store is used automatically)
+queek store                       # show the default
+queek tools                       # the Queek tools, one line each (--json: full schemas)
+queek call get_store_overview     # run a tool, print its JSON
+queek call list_products '{"limit":5}' --store 1095
+queek call update_product '{"...":"..."}' --wait   # wait for your approval of a sensitive change
+```
+
+A change that needs your approval prints a link on stderr and exits 3: open it, and do
+not run the command again. With `--wait` the CLI waits up to 10 minutes for your answer
+and prints it (exit 0 approved, 4 refused or expired). `QUEEK_STORE` sets the store
+without a flag; `QUEEK_MCP_URL` overrides the Queek tools endpoint.
+
 ## Apps (`queek auth login`, `queek app …`)
 
 ```bash

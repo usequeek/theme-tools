@@ -30,6 +30,13 @@ export const DEFAULT_API_BASE = 'https://api.usequeek.com';
 const KEYCHAIN_SERVICE = 'queek-cli';
 const KEYCHAIN_ACCOUNT = 'developer-cli-session';
 
+/**
+ * What one sign-in asks for: the developer session plus the person's own
+ * stores. The server clamps it to what this person may hold (the developer
+ * scope is only minted for developers).
+ */
+export const LOGIN_SCOPE = 'developer-cli merchant:read merchant:write';
+
 /** Refresh 60s before the access token dies, so a deploy never straddles expiry. */
 export const REFRESH_SKEW_MS = 60_000;
 

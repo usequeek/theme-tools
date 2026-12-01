@@ -1,3 +1,4 @@
+import { LOGIN_SCOPE } from './app-auth.js';
 import type { AppManifest } from './app-manifest.js';
 
 /**
@@ -41,6 +42,11 @@ export class ApiError extends Error {
  */
 export function errorText(error: Error): string {
   return error.message + (error instanceof ApiError ? requestIdLine(error.requestId) : '');
+}
+
+/** What a failed command prints and exits with: 2 when the person must log in first, 1 for anything else. */
+export function failure(error: unknown): { message: string; exit: number } {
+  return { message: errorText(error as Error), exit: error instanceof LoginNeededError ? 2 : 1 };
 }
 
 /** `\nRequest id: …` for appending to a failure sentence; empty when the server sent none. */
@@ -460,7 +466,7 @@ export class DeveloperApi {
     const { status, body } = await this.raw(`${this.base}${OAUTH_PREFIX}/device/code`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ client_id: 'cli', scope: 'developer-cli' }),
+      body: JSON.stringify({ client_id: 'cli', scope: LOGIN_SCOPE }),
     });
     if (status < 200 || status >= 300) throw new ApiError(messageOf(body, status), status, body);
     const record = body as Record<string, unknown>;
