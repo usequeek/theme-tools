@@ -232,9 +232,10 @@ describe('payload validation', () => {
 
 describe('bundle', () => {
   it('ships the synced S1 snapshot with its version', async () => {
-    expect(bundledVersion()).toBe('d1f9c8eefc91ed3b2c834345458c62343f465ce6');
+    expect(bundledVersion()).toBe('bd7c7d744384fee00b2a1c20bd705cb029833390');
     const { bundledVocabulary } = await import('../src/vocabulary.js');
-    expect(bundledVocabulary().services).toHaveLength(16);
+    expect(bundledVocabulary().services).toHaveLength(17);
     expect(bundledVocabulary().services).toContain('shop');
+    expect(bundledVocabulary().services).toContain('real-estate');
   });
 });
