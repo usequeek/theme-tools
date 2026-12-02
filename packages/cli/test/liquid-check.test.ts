@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFi
 import { dirname, join, relative, resolve } from 'node:path';
 import { checkUploadedTheme, rejects } from '@usequeek/theme-check';
 import { describe, expect, it } from 'vitest';
-import { liquidProjectDir, packageAndCheck } from '../src/lib/liquid-check.js';
+import { liquidProjectDir, packageAndCheck, registryFinding } from '../src/lib/liquid-check.js';
 import { scratch } from './liquid-package-helpers.js';
 
 /**
@@ -63,6 +63,22 @@ describe('packageAndCheck', () => {
     const { packaged, result } = await packageAndCheck({ themeDir, outDir: join(scratch(), 'out') });
     expect(Object.keys(packaged.map)).not.toContain('notes.liquid');
     expect(rejects(result.findings)).toEqual([]);
+  });
+
+  it('reads the registry entry as the service does, after the rules pass: a variant section with no schema is a finding', async () => {
+    const themeDir = project();
+    const clean = await packageAndCheck({ themeDir, outDir: join(scratch(), 'out') });
+    expect(clean.result.findings.filter((finding) => finding.rule === 'upload/registry')).toEqual([]);
+    expect(registryFinding(clean.packaged.dir, 'demo')).toBeNull();
+
+    writeFileSync(join(themeDir, 'sections', 'content--plain.liquid'), '<div>no schema</div>\n');
+    const broken = await packageAndCheck({ themeDir, outDir: join(scratch(), 'out') });
+    const finding = registryFinding(broken.packaged.dir, 'demo');
+    expect(finding).toMatchObject({ rule: 'upload/registry', severity: 'reject' });
+    expect(finding?.found).toContain("the theme's settings could not be read: demo: sections/content--plain.liquid has no {% schema %}");
+    // The read runs once the rules pass (as on the service); when a rule already rejects, that is the answer.
+    const others = rejects(broken.result.findings).filter((item) => item.rule !== 'upload/registry');
+    if (others.length === 0) expect(broken.result.findings.map((item) => item.rule)).toContain('upload/registry');
   });
 
   it('tells a Liquid project from a React one, and from a repo theme with a Liquid build beside its manifest.ts', () => {

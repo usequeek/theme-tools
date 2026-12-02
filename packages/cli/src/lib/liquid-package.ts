@@ -18,7 +18,7 @@
  * inputs changed (the stylesheet, the script) and rewrites only the files whose sha changed, so a save costs what it changed.
  */
 import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, posix, relative, resolve } from 'node:path';
 import { build } from 'esbuild';
 import yazl from 'yazl';
@@ -35,8 +35,11 @@ export interface LiquidPackageState {
   map: Record<string, string>;
   /** The sheet and the fingerprint of what it was built from (its sources' bytes and the shipped files it names). */
   css: { key: string; bytes: Buffer };
-  /** The script and the sha256 of every file it bundled; null when the theme has no `assets/theme.js`. */
-  js: { inputs: Record<string, string>; bytes: Buffer } | null;
+  /**
+   * The script, the sha256 of the bytes esbuild read for each file it bundled, and the sha256 of the list of every file
+   * under `assets/` (a new file can change what an import resolves to); null when the theme has no `assets/theme.js`.
+   */
+  js: { inputs: Record<string, string>; tree: string; bytes: Buffer } | null;
 }
 
 export interface LiquidPackageOptions {
@@ -72,8 +75,20 @@ export interface LiquidPackage {
 const sha256 = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex');
 const nativePath = (root: string, path: string): string => join(root, ...path.split('/'));
 
+/** A link is refused, not followed: the service refuses a link in a zip, and the package must hold the file's own bytes. */
+function refuseLink(path: string): void {
+  if (lstatSync(path).isSymbolicLink()) throw new Error(`${path} is a symbolic link; put the file itself there`);
+}
+
 function filesIn(dir: string, match: RegExp): string[] {
-  return existsSync(dir) ? readdirSync(dir).filter((name) => match.test(name)).sort() : [];
+  if (!existsSync(dir)) return [];
+  refuseLink(dir);
+  return readdirSync(dir).filter((name) => match.test(name)).sort();
+}
+
+/** Every file path under `dir`, relative with `/`, sorted. */
+function treeOf(dir: string): string[] {
+  return (readdirSync(dir, { recursive: true }) as string[]).map((path) => path.split('\\').join('/')).sort();
 }
 
 /** Whether `dir` is a Liquid theme project (`sections/` and `layout/theme.liquid`). */
@@ -94,6 +109,7 @@ export function themeInfoVersion(themeDir: string): string {
 function readTwin(themeDir: string): Record<string, unknown> {
   const path = join(themeDir, TWIN_FILE);
   if (!existsSync(path)) throw new Error(`${basename(themeDir)}: there is no ${TWIN_FILE} (name, slug, version, ...)`);
+  refuseLink(path);
   let twin: unknown;
   try {
     twin = JSON.parse(readFileSync(path, 'utf8'));
@@ -129,6 +145,7 @@ function sheetOf(themeDir: string, slug: string, styles: readonly string[], ship
     if (seen.has(path)) continue;
     seen.add(path);
     if (!existsSync(nativePath(themeDir, path))) throw new Error(`${slug}: style ${style} does not exist`);
+    refuseLink(nativePath(themeDir, path));
     const text = readFileSync(nativePath(themeDir, path), 'utf8');
     if (/^\s*@import\b/m.test(text)) throw new Error(`${slug}/${path}: @import cannot be concatenated (it must lead its file); inline it in the source`);
     sources.push({ file: path, text });
@@ -156,11 +173,15 @@ function sheetOf(themeDir: string, slug: string, styles: readonly string[], ship
 async function scriptOf(themeDir: string, slug: string, previous: LiquidPackageState['js'] | undefined): Promise<{ js: NonNullable<LiquidPackageState['js']>; rebuilt: boolean } | null> {
   const entry = join(themeDir, 'assets', 'theme.js');
   if (!existsSync(entry)) return null;
-  const unchanged = previous !== undefined && previous !== null && Object.entries(previous.inputs).every(([path, sha]) => existsSync(path) && sha256(readFileSync(path)) === sha);
+  const assets = join(themeDir, 'assets');
+  const tree = sha256(treeOf(assets).join('\n'));
+  const unchanged = previous !== undefined && previous !== null && previous.tree === tree
+    && Object.entries(previous.inputs).every(([path, sha]) => existsSync(path) && sha256(readFileSync(path)) === sha);
   if (unchanged) return { js: previous, rebuilt: false };
 
-  const assets = join(themeDir, 'assets');
-  const read: string[] = [];
+  // The bytes esbuild bundles are the bytes recorded: each file is read once, in `onLoad`, hashed there and handed over as
+  // its contents, so a save while the build runs can never leave a state that matches a different file than the bundle.
+  const inputs: Record<string, string> = {};
   let built;
   try {
     built = await build({
@@ -169,6 +190,7 @@ async function scriptOf(themeDir: string, slug: string, previous: LiquidPackageS
       outdir: join(themeDir, '.queek-bundle'),
       write: false,
       bundle: true,
+      preserveSymlinks: true,
       format: 'esm',
       platform: 'browser',
       target: 'es2020',
@@ -178,11 +200,11 @@ async function scriptOf(themeDir: string, slug: string, previous: LiquidPackageS
       plugins: [{
         name: 'theme-only',
         setup(context) {
-          // Every file the bundle reads, for the next run's "did anything it is made of change". (esbuild's metafile is
-          // not used: with a failing plugin it answers with an empty JSON document, which esbuild itself cannot parse.)
           context.onLoad({ filter: /.*/ }, (args) => {
-            read.push(args.path);
-            return undefined;
+            if (lstatSync(args.path).isSymbolicLink()) return { errors: [{ text: `${slug}: ${relative(themeDir, args.path)} is a symbolic link; put the file itself there` }] };
+            const bytes = readFileSync(args.path);
+            inputs[args.path] = sha256(bytes);
+            return { contents: bytes, loader: 'default', resolveDir: dirname(args.path) };
           });
           context.onResolve({ filter: /.*/ }, (args) => {
             if (args.kind === 'entry-point') return undefined;
@@ -197,9 +219,9 @@ async function scriptOf(themeDir: string, slug: string, previous: LiquidPackageS
     const messages = (error as { errors?: Array<{ text: string }> }).errors?.map((problem) => problem.text);
     throw new Error(messages?.length ? messages.join('\n') : (error as Error).message);
   }
-  const inputs: Record<string, string> = {};
-  for (const path of read) inputs[path] = sha256(readFileSync(path));
-  return { js: { inputs, bytes: Buffer.from(built.outputFiles[0].contents) }, rebuilt: true };
+  const output = built.outputFiles.find((file) => file.path.endsWith('.js'));
+  if (!output) throw new Error(`${slug}: the bundle of assets/theme.js produced no script`);
+  return { js: { inputs, tree, bytes: Buffer.from(output.contents) }, rebuilt: true };
 }
 
 /** Writes the tree. A first run empties the folder; with the previous map only the changed files are written and the gone ones removed. */
@@ -217,7 +239,8 @@ function writeTree(outDir: string, contents: ReadonlyMap<string, Buffer>, map: R
   }
   for (const [path, bytes] of contents) {
     const target = nativePath(outDir, path);
-    if (previous !== undefined && previous[path] === map[path] && existsSync(target)) continue;
+    // Skipped only when the file on disk really is these bytes (an earlier run may have died half way, or someone edited it).
+    if (previous !== undefined && previous[path] === map[path] && existsSync(target) && sha256(readFileSync(target)) === map[path]) continue;
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, bytes);
   }
@@ -237,6 +260,7 @@ export async function packageLiquidTheme(options: LiquidPackageOptions): Promise
 
   const contents = new Map<string, Buffer>();
   const take = (path: string): void => {
+    refuseLink(nativePath(themeDir, path));
     contents.set(path, readFileSync(nativePath(themeDir, path)));
   };
   for (const dir of LIQUID_DIRS) for (const file of filesIn(join(themeDir, dir), /\.liquid$/)) take(`${dir}/${file}`);

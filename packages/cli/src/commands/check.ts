@@ -38,7 +38,7 @@ interface Initialised {
 export default class Check extends BaseCommand {
   static override summary = 'Check your theme against the Queek theme contract.';
 
-  static override description = `Runs the same rules Queek runs when you submit, except the few that need Queek's side (they are listed at the end of the report). Errors block submission; warnings are advice. A Liquid theme is packaged first and the packaged files are checked, exactly as Queek checks your upload.
+  static override description = `Runs the same rules Queek runs when you submit, except the few that need Queek's side (they are listed at the end of the report). Errors block submission; warnings are advice. A Liquid theme is packaged first and the packaged files are checked with the same rules and the same settings read Queek runs on your upload. A pass here is not a promise: Queek also compares the upload's slug and version with the record it holds for it, runs its own pinned version of the rules, and lifts the browser-script ban for themes Queek itself publishes.
 
 Exit codes: 0 when nothing is at or above the fail level (errors by default, or warnings too with --fail-level warning); 1 when something is; 2 when the check could not run (bad path, bad flag, unreadable config).
 
@@ -150,8 +150,8 @@ With --init, writes a starter ${CONFIG_FILE_NAME} in the project instead of chec
   }
 
   /**
-   * A Liquid theme: package it, then run the check Queek's check service runs (`checkUploadedTheme`) on the packaged
-   * files. No `.queek-theme.yml`: the service applies none, so the verdict cannot differ from it.
+   * A Liquid theme: package it, then run the check Queek's check service runs on the packaged files
+   * (`packageAndCheck` lists where the service still differs). No `.queek-theme.yml`: the service applies none.
    */
   private async checkLiquidTheme(themeDir: string, flags: CheckFlags): Promise<Checked | Initialised> {
     if (flags.init) this.error(`${CONFIG_FILE_NAME} is not read for a Liquid theme: the check is the one Queek runs on your upload, with its own levels.`, { exit: 2 });

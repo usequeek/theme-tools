@@ -1,5 +1,6 @@
-import { readFileSync, existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { inflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { packageLiquidTheme, themeInfoVersion, writeLiquidZip } from '../src/lib/liquid-package.js';
 import { edit, LIQUID_FIXTURE, miniTheme, scratch } from './liquid-package-helpers.js';
@@ -94,6 +95,32 @@ describe('packageLiquidTheme', () => {
   });
 });
 
+describe('packageLiquidTheme, links', () => {
+  it('refuses a linked file, a linked folder, a linked style and a linked script import, and reads nothing through them', async () => {
+    const elsewhere = scratch();
+    writeFileSync(join(elsewhere, 'secret.liquid'), 'SECRET');
+    writeFileSync(join(elsewhere, 'secret.css'), '.secret {}');
+    writeFileSync(join(elsewhere, 'secret.js'), 'export const secret = 1;');
+
+    const file = miniTheme({ 'snippets/card.liquid': null });
+    symlinkSync(join(elsewhere, 'secret.liquid'), join(file, 'snippets', 'card.liquid'));
+    await expect(pack(file)).rejects.toThrow('snippets/card.liquid is a symbolic link');
+
+    const folder = miniTheme();
+    rmSync(join(folder, 'demos'), { recursive: true });
+    symlinkSync(elsewhere, join(folder, 'demos'));
+    await expect(pack(folder)).rejects.toThrow('demos is a symbolic link');
+
+    const style = miniTheme({ 'styles/home.css': null });
+    symlinkSync(join(elsewhere, 'secret.css'), join(style, 'styles', 'home.css'));
+    await expect(pack(style)).rejects.toThrow('styles/home.css is a symbolic link');
+
+    const script = miniTheme({ 'assets/js/greet.js': null });
+    symlinkSync(join(elsewhere, 'secret.js'), join(script, 'assets', 'js', 'greet.js'));
+    await expect(pack(script)).rejects.toThrow('assets/js/greet.js is a symbolic link');
+  });
+});
+
 describe('packageLiquidTheme, the next run', () => {
   async function packagedAndChanged(overrides: Record<string, string | null>) {
     const theme = miniTheme();
@@ -133,6 +160,39 @@ describe('packageLiquidTheme, the next run', () => {
     expect(second.rebuilt.css).toBe(true);
   });
 
+  it('rebuilds the script when a new file changes what an import resolves to (x.ts beside x.js)', async () => {
+    const theme = miniTheme({ 'assets/theme.js': "import { x } from './js/x';\nconsole.log(x);\n", 'assets/js/x.js': "export const x = 'from js';\n" });
+    const outDir = join(scratch(), 'out');
+    const first = await packageLiquidTheme({ themeDir: theme, outDir });
+    expect(readFileSync(join(outDir, 'assets', 'theme.js'), 'utf8')).toContain('from js');
+    edit(theme, { 'assets/js/x.ts': "export const x: string = 'from ts';\n" });
+    const second = await packageLiquidTheme({ themeDir: theme, outDir, previous: first.state });
+    expect(second.rebuilt.js).toBe(true);
+    expect(readFileSync(join(outDir, 'assets', 'theme.js'), 'utf8')).toContain('from ts');
+    expect(second.map).toEqual((await packageLiquidTheme({ themeDir: theme, outDir: join(scratch(), 'cold') })).map);
+  });
+
+  it('rebuilds the script when x.js is replaced by x/index.js', async () => {
+    const theme = miniTheme({ 'assets/theme.js': "import { x } from './js/x';\nconsole.log(x);\n", 'assets/js/x.js': "export const x = 'file';\n" });
+    const outDir = join(scratch(), 'out');
+    const first = await packageLiquidTheme({ themeDir: theme, outDir });
+    edit(theme, { 'assets/js/x/index.js': "export const x = 'folder';\n" });
+    const second = await packageLiquidTheme({ themeDir: theme, outDir, previous: first.state });
+    expect(second.rebuilt.js).toBe(true);
+    // a file wins over a folder in esbuild, and the answer must still equal a cold build
+    expect(second.map).toEqual((await packageLiquidTheme({ themeDir: theme, outDir: join(scratch(), 'cold') })).map);
+  });
+
+  it('rewrites a file on disk that is not the bytes the last run recorded, instead of trusting the state', async () => {
+    const theme = miniTheme();
+    const outDir = join(scratch(), 'out');
+    const first = await packageLiquidTheme({ themeDir: theme, outDir });
+    writeFileSync(join(outDir, 'snippets', 'card.liquid'), 'half written');
+    const second = await packageLiquidTheme({ themeDir: theme, outDir, previous: first.state });
+    expect(readFileSync(join(outDir, 'snippets', 'card.liquid'), 'utf8')).toBe(readFileSync(join(theme, 'snippets', 'card.liquid'), 'utf8'));
+    expect(second.map).toEqual(first.map);
+  });
+
   it('removes a file the theme no longer has, and its empty folder', async () => {
     const { first, second, cold, outDir } = await packagedAndChanged({ 'demos/foods.json': null });
     expect(changed(first.map, second.map)).toEqual(['demos/foods.json']);
@@ -141,7 +201,44 @@ describe('packageLiquidTheme, the next run', () => {
   });
 });
 
+/** What the service's reader (`zip.mjs`) demands of a zip: central directory and local headers agree, regular files, stored or deflated. */
+function readZip(bytes: Buffer): Map<string, Buffer> {
+  const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  const total = bytes.readUInt16LE(end + 10);
+  let at = bytes.readUInt32LE(end + 16);
+  const entries = new Map<string, Buffer>();
+  for (let i = 0; i < total; i += 1) {
+    expect(bytes.readUInt32LE(at)).toBe(0x02014b50);
+    const method = bytes.readUInt16LE(at + 10);
+    const csize = bytes.readUInt32LE(at + 20);
+    const nameLength = bytes.readUInt16LE(at + 28);
+    const skip = bytes.readUInt16LE(at + 30) + bytes.readUInt16LE(at + 32);
+    const mode = bytes.readUInt32LE(at + 38) >>> 16;
+    const local = bytes.readUInt32LE(at + 42);
+    const name = bytes.subarray(at + 46, at + 46 + nameLength).toString();
+    expect(name.endsWith('/'), `${name} is a directory entry`).toBe(false);
+    expect(mode & 0o170000, `${name} is a regular file`).toBe(0o100000);
+    expect([0, 8]).toContain(method);
+    expect(bytes.readUInt32LE(local)).toBe(0x04034b50);
+    expect(bytes.subarray(local + 30, local + 30 + bytes.readUInt16LE(local + 26)).toString(), 'local header name').toBe(name);
+    const data = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28);
+    const body = bytes.subarray(data, data + csize);
+    entries.set(name, method === 8 ? inflateRawSync(body) : Buffer.from(body));
+    at += 46 + nameLength + skip;
+  }
+  return entries;
+}
+
 describe('writeLiquidZip', () => {
+  it('reads back, entry by entry, as exactly the files of the package', async () => {
+    const packaged = await pack(LIQUID_FIXTURE);
+    const zip = join(scratch(), 'mini.zip');
+    await writeLiquidZip(packaged.contents, zip);
+    const entries = readZip(readFileSync(zip));
+    expect([...entries.keys()]).toEqual(Object.keys(packaged.map));
+    for (const [path, bytes] of entries) expect(bytes.equals(packaged.contents.get(path)!), path).toBe(true);
+  });
+
   it('holds every file at the zip root, with no directory entry', async () => {
     const packaged = await pack(LIQUID_FIXTURE);
     const zip = join(scratch(), 'mini.zip');

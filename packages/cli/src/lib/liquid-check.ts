@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { checkUploadedTheme, type CheckResult } from '@usequeek/theme-check';
+import { checkUploadedTheme, readLiquidTheme, rejects, type CheckResult, type Finding } from '@usequeek/theme-check';
 import { isLiquidProject, packageLiquidTheme, type LiquidPackage, type LiquidPackageOptions } from './liquid-package.js';
 
 /**
@@ -13,13 +13,40 @@ export function liquidProjectDir(path: string): string | null {
 }
 
 /**
- * Packages the theme and runs the check Queek's check service runs on an upload: `checkUploadedTheme` on the packaged
- * tree (never the source: the verdict is about what would be uploaded), as an outside theme, the files named from the
- * theme's root as the service names them, the bundled vocabulary, no project config. The service's verdict is the gate;
- * this one is the same rules on the same files, so it only differs for a theme Queek marks first-party.
+ * The service reads the theme's registry entry once the rules pass (`readLiquidTheme`), and rejects the upload when that
+ * fails. The same read, as a finding with the service's reason.
+ */
+export function registryFinding(dir: string, slug: string): Finding | null {
+  try {
+    readLiquidTheme(dir, slug);
+    return null;
+  } catch (error) {
+    return {
+      rule: 'upload/registry',
+      severity: 'reject',
+      theme: slug,
+      found: `the theme's settings could not be read: ${(error as Error).message}`,
+      fix: 'Fix the file the message names; Queek reads every section schema and config/settings_schema.json when you upload.',
+    };
+  }
+}
+
+/**
+ * Packages the theme and runs, on the packaged tree (never the source), what Queek's check service runs on an upload:
+ * `checkUploadedTheme` as an outside theme with the files named from the theme's root, the bundled vocabulary and no
+ * project config, then, when no rule rejects, the registry read (`registryFinding`).
+ *
+ * Not the same as the service in three ways, so a pass here is not a promise:
+ * - the service also rejects an upload whose `theme.config.json` slug or version differs from the record the backend holds
+ *   for that upload; the CLI cannot know that record;
+ * - the service pins one `@usequeek/theme-check` version and this CLI uses its own dependency, so a rule added or changed in
+ *   between can answer differently;
+ * - a theme Queek marks first-party is exempt from the browser-script ban on the service; here every theme is an outside one.
  */
 export async function packageAndCheck(options: LiquidPackageOptions): Promise<{ packaged: LiquidPackage; result: CheckResult }> {
   const packaged = await packageLiquidTheme(options);
-  const result = await checkUploadedTheme(packaged.dir, { env: { root: '' } });
+  const checked = await checkUploadedTheme(packaged.dir, { env: { root: '' } });
+  const problem = rejects(checked.findings).length === 0 ? registryFinding(packaged.dir, packaged.slug) : null;
+  const result = problem ? { ...checked, findings: [...checked.findings, problem] } : checked;
   return { packaged, result };
 }
