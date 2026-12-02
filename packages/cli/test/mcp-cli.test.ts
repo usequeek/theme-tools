@@ -1,7 +1,9 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { PassThrough } from 'node:stream';
 import { createServer, type IncomingHttpHeaders, type Server as HttpServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Config } from '@oclif/core';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -9,9 +11,17 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { DeveloperApi, type FetchImpl } from '../src/lib/app-api.js';
 import { LOGIN_SCOPE } from '../src/lib/app-auth.js';
 import { canOpenBrowser } from '../src/lib/app-session.js';
-import { chooseStore, listBusinesses, noStoresMessage, runCall } from '../src/lib/mcp-command.js';
-import { businessesOf, confirmationOf, QueekMcp, STORE_HEADER, type WaitClock } from '../src/lib/queek-mcp.js';
+import Call from '../src/commands/call.js';
+import Instructions from '../src/commands/instructions.js';
+import Tools from '../src/commands/tools.js';
+import { chooseStore, describeInstructions, describeTool, describeToolList, findTool, listBusinesses, noStoresMessage, openMcp, readStdinText, resolveToolArgs, runCall } from '../src/lib/mcp-command.js';
+import { businessesOf, confirmationOf, nearMatches, QueekMcp, STORE_HEADER, type WaitClock } from '../src/lib/queek-mcp.js';
 import { readDefaultStore, writeDefaultStore } from '../src/lib/store-config.js';
+
+vi.mock('../src/lib/mcp-command.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/mcp-command.js')>();
+  return { ...actual, openMcp: vi.fn(actual.openMcp) };
+});
 
 type Handler = (args: Record<string, unknown>, headers: IncomingHttpHeaders) => unknown;
 
@@ -21,6 +31,8 @@ const state = {
   seen: [] as Array<{ method: string; tool?: string; headers: IncomingHttpHeaders; args?: Record<string, unknown> }>,
   /** Number of requests to refuse with 401 before accepting any bearer that is not 'stale'. */
   rejectStale: false,
+  /** What the fake host sends as `instructions` in its initialize result. */
+  instructions: undefined as string | undefined,
 };
 let http: HttpServer;
 let url = '';
@@ -35,7 +47,7 @@ beforeAll(async () => {
           res.writeHead(401, { 'content-type': 'application/json' }).end('{"error":"invalid_token"}');
           return;
         }
-        const server = new Server({ name: 'fake-queek', version: '1' }, { capabilities: { tools: {} } });
+        const server = new Server({ name: 'fake-queek', version: '1' }, { capabilities: { tools: {} }, instructions: state.instructions });
         server.setRequestHandler(ListToolsRequestSchema, async () => ({
           tools: Object.keys(state.handlers).map((name) => ({ name, description: `Does ${name}.\nSecond line.`, inputSchema: { type: 'object' as const, properties: { store: { type: 'string' } } } })),
         }));
@@ -63,6 +75,7 @@ afterEach(() => {
   state.handlers = {};
   state.seen = [];
   state.rejectStale = false;
+  state.instructions = undefined;
 });
 
 function isolatedHome(): void {
@@ -245,10 +258,60 @@ describe('confirmation', () => {
     const mcp = await connect();
     const { lines, io } = logs();
     const result = await runCall(mcp, { tool: 'refund_order', args: {}, store: '1095', wait: false }, io);
-    expect(result).toEqual({ payload: PENDING, exit: 3 });
+    expect(result).toEqual({ payload: { ...PENDING, code: 'abc', next: expect.stringContaining('Never repeat the original call') }, exit: 3 });
     expect(lines.join('\n')).toContain('https://dash.queek.test/ai/confirm?c=abc');
     expect(lines.join('\n')).toContain('confirmation_status');
     expect(state.seen.filter((call) => call.tool === 'refund_order')).toHaveLength(1);
+    await mcp.close();
+  });
+
+  it('exit 3 is self-explanatory: link, code and a next line, human and JSON', async () => {
+    isolatedHome();
+    state.handlers.refund_order = () => PENDING;
+    const mcp = await connect();
+    const { lines, io } = logs();
+    const result = await runCall(mcp, { tool: 'refund_order', args: {}, store: '1095', wait: false }, io);
+    const printed = JSON.parse(JSON.stringify(result.payload)) as Record<string, unknown>;
+    expect(result.exit).toBe(3);
+    expect(printed.confirm_url).toBe('https://dash.queek.test/ai/confirm?c=abc');
+    expect((printed.pending as { code: string }).code).toBe('abc');
+    expect(printed.next).toContain('open the link and approve');
+    expect(printed.next).toContain('queek call confirmation_status \'{"code":"abc"}\'');
+    expect(printed.next).toContain('Never repeat the original call');
+    const human = lines.join('\n');
+    expect(human).toContain('Open: https://dash.queek.test/ai/confirm?c=abc');
+    expect(human).toContain('Approval code: abc');
+    await mcp.close();
+  });
+
+  it('fills in the link and code when the host left them nested or out', async () => {
+    isolatedHome();
+    state.handlers.refund_order = () => ({ requires_confirmation: true, confirm_url: 'https://dash.queek.test/c', pending: { code: 'xyz' } });
+    const mcp = await connect();
+    const result = await runCall(mcp, { tool: 'refund_order', args: {}, store: '1095', wait: false }, logs().io);
+    expect(result.payload).toMatchObject({ confirm_url: 'https://dash.queek.test/c', code: 'xyz', next: expect.stringContaining('xyz') });
+    await mcp.close();
+  });
+
+  it('a refusal after --wait says nothing changed and keeps exit 4', async () => {
+    isolatedHome();
+    state.handlers.refund_order = () => PENDING;
+    state.handlers.confirmation_status = () => ({ ok: true, status: 'cancelled' });
+    const mcp = await connect();
+    const result = await runCall(mcp, { tool: 'refund_order', args: {}, store: '1095', wait: true }, logs().io, instantClock());
+    expect(result.exit).toBe(4);
+    expect(result.payload).toMatchObject({ status: 'cancelled', next: expect.stringContaining('nothing was changed') });
+    await mcp.close();
+  });
+
+  it('keeps a plain-text refusal from confirmation_status next to the guidance', async () => {
+    isolatedHome();
+    const mcp = await connect();
+    const spy = vi.spyOn(mcp, 'call').mockImplementation(async (name) => (name === 'refund_order' ? { payload: PENDING, isError: false } : { payload: 'Confirmation not found', isError: true }));
+    const result = await runCall(mcp, { tool: 'refund_order', args: {}, store: '1095', wait: true }, logs().io, instantClock());
+    expect(result.exit).toBe(4);
+    expect(result.payload).toMatchObject({ result: 'Confirmation not found', next: expect.stringContaining('nothing was changed') });
+    spy.mockRestore();
     await mcp.close();
   });
 
@@ -282,7 +345,7 @@ describe('confirmation', () => {
     const mcp = await connect();
     const { lines, io } = logs();
     const result = await runCall(mcp, { tool: 'refund_order', args: {}, store: '1095', wait: true }, io, instantClock());
-    expect(result).toEqual({ payload: answer, exit: 3 });
+    expect(result).toEqual({ payload: { ...answer, next: expect.stringContaining('https://dash.queek.test/ai/confirm?c=def') }, exit: 3 });
     expect(lines.join('\n')).toContain('Approve this too: https://dash.queek.test/ai/confirm?c=def');
     expect(state.seen.filter((call) => call.tool === 'refund_order')).toHaveLength(1);
     await mcp.close();
@@ -322,6 +385,234 @@ describe('confirmation', () => {
     expect(clock.slept.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(600_000);
     expect(lines.join('\n')).toContain('No answer after 10 minutes');
     await mcp.close();
+  });
+});
+
+describe('instructions and one tool', () => {
+  const RULES = 'Identify items by p_id or slug exactly as listed.\nNever invent URLs.';
+
+  it('reads the instructions the host sends on connect', async () => {
+    state.instructions = RULES;
+    const mcp = await connect();
+    expect(mcp.getInstructions()).toBe(RULES);
+    await mcp.close();
+  });
+
+  it('is null when the host sends none', async () => {
+    const mcp = await connect();
+    expect(mcp.getInstructions()).toBeNull();
+    await mcp.close();
+  });
+
+  it('`queek tools` lists tools one line each; the instructions block is separate', async () => {
+    state.instructions = RULES;
+    state.handlers.list_products = () => ({});
+    const mcp = await connect();
+    const tools = await mcp.listTools();
+    expect(describeToolList(tools)).toBe('list_products  Does list_products.');
+    expect(describeInstructions(mcp.getInstructions() ?? '')).toMatch(/^Queek OS instructions\n-+\nIdentify items by p_id[\s\S]*Never invent URLs\.\n$/);
+    await mcp.close();
+  });
+
+  it('shows one tool with its description and input schema', async () => {
+    state.handlers.list_products = () => ({});
+    const mcp = await connect();
+    const tool = findTool(await mcp.listTools(), 'list_products');
+    const text = describeTool(tool);
+    expect(text).toContain('list_products');
+    expect(text).toContain('Second line.');
+    expect(text).toContain('Input schema:');
+    expect(text).toContain('"store"');
+    await mcp.close();
+  });
+
+  it('an unknown tool name is an error that lists near matches', async () => {
+    state.handlers.list_products = () => ({});
+    state.handlers.list_orders = () => ({});
+    state.handlers.get_store_overview = () => ({});
+    const mcp = await connect();
+    const tools = await mcp.listTools();
+    expect(() => findTool(tools, 'list_product')).toThrow(/no tool called list_product\. Did you mean: list_products/);
+    expect(() => findTool(tools, 'zzzzzzzz')).toThrow(/Run `queek tools`/);
+    await mcp.close();
+  });
+
+  it('near matches: substring or a typo away, best first, never unrelated', () => {
+    const names = ['list_products', 'list_orders', 'update_product', 'get_store_overview'];
+    expect(nearMatches('list_product', names)[0]).toBe('list_products');
+    expect(nearMatches('update', names)).toEqual(['update_product']);
+    expect(nearMatches('get_store_overveiw', names)).toEqual(['get_store_overview']);
+    expect(nearMatches('refund', names)).toEqual([]);
+  });
+});
+
+describe('call arguments', () => {
+  const neverStdin = async (): Promise<string> => { throw new Error('stdin must not be read'); };
+  const input = (over: Partial<Parameters<typeof resolveToolArgs>[0]> = {}): Parameters<typeof resolveToolArgs>[0] => ({ readFile: () => '', readStdin: neverStdin, ...over });
+
+  it('takes inline JSON', async () => {
+    expect(await resolveToolArgs(input({ inline: '{"limit":5}' }))).toEqual({ limit: 5 });
+  });
+
+  it('takes --args-file', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'queek-args-')), 'args.json');
+    writeFileSync(file, '{"name":"Jollof","price":1200}');
+    expect(await resolveToolArgs(input({ file, readFile: (path) => readFileSync(path, 'utf8') }))).toEqual({ name: 'Jollof', price: 1200 });
+  });
+
+  it('says so when the args file cannot be read, and when it is empty', async () => {
+    await expect(resolveToolArgs(input({ file: 'nope.json', readFile: () => { throw new Error('ENOENT'); } }))).rejects.toThrow(/Could not read --args-file nope\.json: ENOENT/);
+    await expect(resolveToolArgs(input({ file: 'a.json', readFile: () => ' \n' }))).rejects.toThrow(/The arguments in a\.json is empty/);
+  });
+
+  it('takes `-` as stdin', async () => {
+    expect(await resolveToolArgs(input({ inline: '-', readStdin: async () => '{"limit":2}' }))).toEqual({ limit: 2 });
+  });
+
+  it('with no argument there are no arguments, and stdin is never read', async () => {
+    expect(await resolveToolArgs(input())).toEqual({});
+    expect(await resolveToolArgs(input({ inline: '  ' }))).toEqual({});
+  });
+
+  it('`-` with nothing on stdin is an error', async () => {
+    await expect(resolveToolArgs(input({ inline: '-', readStdin: async () => '  ' }))).rejects.toThrow(/Nothing came in on stdin/);
+  });
+
+  it('refuses two sources', async () => {
+    await expect(resolveToolArgs(input({ inline: '{"a":1}', file: 'a.json' }))).rejects.toThrow(/one way only/);
+    await expect(resolveToolArgs(input({ inline: '-', file: 'a.json' }))).rejects.toThrow(/one way only/);
+  });
+
+  it('does not touch stdin when a file or inline JSON is given', async () => {
+    await expect(resolveToolArgs(input({ file: 'a.json', readFile: () => '{}' }))).resolves.toEqual({});
+    await expect(resolveToolArgs(input({ inline: '{}' }))).resolves.toEqual({});
+  });
+
+  it('bad JSON and non-objects are clear errors for every source', async () => {
+    await expect(resolveToolArgs(input({ inline: '{nope' }))).rejects.toThrow(/The arguments are not valid JSON/);
+    await expect(resolveToolArgs(input({ file: 'a.json', readFile: () => '{nope' }))).rejects.toThrow(/The arguments in a\.json are not valid JSON/);
+    await expect(resolveToolArgs(input({ inline: '-', readStdin: async () => '{nope' }))).rejects.toThrow(/from stdin are not valid JSON/);
+    await expect(resolveToolArgs(input({ inline: '[1]' }))).rejects.toThrow(/must be one JSON object/);
+    await expect(resolveToolArgs(input({ inline: 'null' }))).rejects.toThrow(/must be one JSON object/);
+  });
+
+  it('reads stdin to its end, however slowly the data arrives', async () => {
+    const piped = new PassThrough();
+    const reading = readStdinText(piped);
+    piped.write('{"a":');
+    await new Promise((resume) => setTimeout(resume, 1300));
+    piped.end('1}');
+    expect(await reading).toBe('{"a":1}');
+  });
+});
+
+describe('commands, run through oclif', () => {
+  let config: Config;
+  beforeAll(async () => {
+    // A bare package: the commands under test are called directly, so the built dist/ is not needed.
+    const root = mkdtempSync(join(tmpdir(), 'queek-oclif-root-'));
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'queek-test', version: '0.0.0', oclif: { bin: 'queek' } }));
+    config = await Config.load({ root });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  /** Run a command the way oclif does, against the fake host; capture stdout, stderr and the exit code. */
+  async function run(command: { run: (argv: string[], config: Config) => Promise<unknown> }, argv: string[]): Promise<{ stdout: string; stderr: string; exit: number; returned: unknown }> {
+    vi.mocked(openMcp).mockImplementation(async () => connect('1095'));
+    let stdout = '';
+    let stderr = '';
+    // oclif prints through console.log / console.error.
+    vi.spyOn(console, 'log').mockImplementation((...parts: unknown[]) => { stdout += `${parts.join(' ')}\n`; });
+    vi.spyOn(console, 'error').mockImplementation((...parts: unknown[]) => { stderr += `${parts.join(' ')}\n`; });
+    let exit = 0;
+    let returned: unknown;
+    try {
+      returned = await command.run(argv, config);
+    } catch (error) {
+      exit = (error as { oclif?: { exit?: number } }).oclif?.exit ?? 99;
+      stderr += (error as Error).message;
+    }
+    vi.restoreAllMocks();
+    return { stdout, stderr, exit, returned };
+  }
+
+  const seed = (): void => {
+    state.instructions = 'Identify items by p_id.\nNever invent URLs.';
+    state.handlers.list_products = (args) => ({ ok: true, echoed: args });
+    state.handlers.list_orders = () => ({});
+  };
+
+  it('`tools` puts the instructions on stderr and only tool lines on stdout', async () => {
+    seed();
+    const out = await run(Tools, []);
+    expect(out.exit).toBe(0);
+    expect(out.stdout.trim().split('\n')).toEqual(['list_products  Does list_products.', 'list_orders  Does list_orders.']);
+    expect(out.stderr).toContain('Queek OS instructions');
+    expect(out.stderr).toContain('Never invent URLs.');
+  });
+
+  it('`tools --json` adds instructions and keeps tools', async () => {
+    seed();
+    const out = await run(Tools, ['--json']);
+    const json = JSON.parse(out.stdout) as { instructions: string; tools: Array<{ name: string }> };
+    expect(json.instructions).toContain('Never invent URLs.');
+    expect(json.tools.map((tool) => tool.name)).toEqual(['list_products', 'list_orders']);
+  });
+
+  it('`tools <name>` shows one tool and its schema; --json gives {instructions, tool}', async () => {
+    seed();
+    const human = await run(Tools, ['list_products']);
+    expect(human.stdout).toContain('Input schema:');
+    expect(human.stdout).toContain('Second line.');
+    const json = JSON.parse((await run(Tools, ['list_products', '--json'])).stdout) as { tool: { name: string; inputSchema: unknown }; instructions: string };
+    expect(json.tool.name).toBe('list_products');
+    expect(json.tool.inputSchema).toMatchObject({ type: 'object' });
+    expect(json.instructions).toContain('p_id');
+  });
+
+  it('`tools <unknown>` exits 1 and names near matches', async () => {
+    seed();
+    const out = await run(Tools, ['list_product']);
+    expect(out.exit).toBe(1);
+    expect(out.stderr).toContain('Did you mean: list_products');
+  });
+
+  it('`instructions` prints the text on stdout; --json gives {instructions}', async () => {
+    seed();
+    const out = await run(Instructions, []);
+    expect(out.stdout).toContain('Never invent URLs.');
+    expect(JSON.parse((await run(Instructions, ['--json'])).stdout)).toEqual({ instructions: 'Identify items by p_id.\nNever invent URLs.' });
+    state.instructions = undefined;
+    expect((await run(Instructions, ['--json'])).stdout).toContain('"instructions": null');
+  });
+
+  it('`call --args-file` reads a real file and sends its arguments', async () => {
+    seed();
+    const file = join(mkdtempSync(join(tmpdir(), 'queek-args-file-')), 'args.json');
+    writeFileSync(file, '{"limit":7}');
+    const out = await run(Call, ['list_products', '--args-file', file, '--store', '1095']);
+    expect(out.exit).toBe(0);
+    expect(JSON.parse(out.stdout)).toEqual({ ok: true, echoed: { limit: 7, store: '1095' } });
+  });
+
+  it('`call` argument errors exit 1 before any tool runs', async () => {
+    seed();
+    const bad = await run(Call, ['list_products', '{nope', '--store', '1095']);
+    expect(bad.exit).toBe(1);
+    expect(bad.stderr).toContain('not valid JSON');
+    const both = await run(Call, ['list_products', '{}', '--args-file', 'x.json', '--store', '1095']);
+    expect(both.exit).toBe(1);
+    expect(both.stderr).toContain('one way only');
+    const missing = await run(Call, ['list_products', '--args-file', join(tmpdir(), 'queek-no-such-file.json'), '--store', '1095']);
+    expect(missing.exit).toBe(1);
+    expect(state.seen.filter((call) => call.tool === 'list_products')).toHaveLength(0);
+  });
+
+  it('`call` that needs approval exits 3 with next in the JSON on stdout', async () => {
+    state.handlers.refund_order = () => ({ ok: false, requires_confirmation: true, confirm_url: 'https://dash.queek.test/ai/confirm?c=abc', pending: { code: 'abc' } });
+    const out = await run(Call, ['refund_order', '{}', '--store', '1095']);
+    expect(out.exit).toBe(3);
+    expect(JSON.parse(out.stdout)).toMatchObject({ confirm_url: 'https://dash.queek.test/ai/confirm?c=abc', code: 'abc', next: expect.stringContaining('confirmation_status') });
   });
 });
 

@@ -108,6 +108,12 @@ export class QueekMcp {
     return tools;
   }
 
+  /** The server's rules for an AI (`instructions` from the initialize result), or null when it sent none. */
+  getInstructions(): string | null {
+    const text = this.need().getInstructions();
+    return typeof text === 'string' && text.trim() !== '' ? text.trim() : null;
+  }
+
   async call(name: string, args: Record<string, unknown>): Promise<ToolOutcome> {
     const raw = (await this.need().callTool({ name, arguments: args }).catch((error: unknown) => { throw this.explain(error); })) as RawResult;
     return { payload: payloadOf(raw), isError: raw.isError === true };
@@ -147,7 +153,7 @@ function payloadOf(raw: RawResult): unknown {
   }
 }
 
-const asRecord = (value: unknown): Record<string, unknown> | null =>
+export const asRecord = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 
 /** A sensitive write that waits for the person: `{requires_confirmation, confirm_url, pending:{code}}`. */
@@ -237,4 +243,27 @@ export async function waitForConfirmation(
     if (clock.now() + intervalMs > deadline) return { outcome: 'timed_out', payload: result.payload, status };
     await clock.sleep(intervalMs);
   }
+}
+
+/** Tool names close to a mistyped one: substring either way, or within a small edit distance. Best first. */
+export function nearMatches(wanted: string, names: string[], limit = 5): string[] {
+  const query = wanted.trim().toLowerCase();
+  const scored: Array<{ name: string; score: number }> = [];
+  for (const name of names) {
+    const lower = name.toLowerCase();
+    const distance = editDistance(query, lower);
+    if (query !== '' && (lower.includes(query) || query.includes(lower))) scored.push({ name, score: 0 });
+    else if (distance <= Math.max(2, Math.floor(query.length / 3))) scored.push({ name, score: distance });
+  }
+  return scored.sort((a, b) => a.score - b.score || a.name.localeCompare(b.name)).slice(0, limit).map((entry) => entry.name);
+}
+
+function editDistance(a: string, b: string): number {
+  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i += 1) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j += 1) row[j] = Math.min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    previous = row;
+  }
+  return previous[b.length];
 }
