@@ -1,6 +1,6 @@
 {
   "$comment": "The only keys a template's `for` may use (`default_demo.for` and `demos[].for` in theme.config.ts): `services` are the business slugs a vendor registers as, `catalogue` is the product taxonomy from root to branches, and `subcategories` maps a branch to its children; each key is the slug of its category name.",
-  "version": "d1f9c8eefc91ed3b2c834345458c62343f465ce6",
+  "version": "bd7c7d744384fee00b2a1c20bd705cb029833390",
   "services": [
     "baby-kids",
     "beauty-cosmetics",
@@ -15,6 +15,7 @@
     "office-school",
     "pharmacy",
     "phones-accessories",
+    "real-estate",
     "shop",
     "shop-groceries",
     "supermarket"
