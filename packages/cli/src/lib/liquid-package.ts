@@ -18,8 +18,8 @@
  * inputs changed (the stylesheet, the script) and rewrites only the files whose sha changed, so a save costs what it changed.
  */
 import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, extname, join, posix, relative, resolve } from 'node:path';
+import { createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { build } from 'esbuild';
 import yazl from 'yazl';
 
@@ -75,14 +75,25 @@ export interface LiquidPackage {
 const sha256 = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex');
 const nativePath = (root: string, path: string): string => join(root, ...path.split('/'));
 
-/** A link is refused, not followed: the service refuses a link in a zip, and the package must hold the file's own bytes. */
-function refuseLink(path: string): void {
-  if (lstatSync(path).isSymbolicLink()) throw new Error(`${path} is a symbolic link; put the file itself there`);
+/**
+ * A link is refused, not followed: the service refuses a link in a zip, and the package must hold the file's own bytes.
+ * Every part of the path below the theme folder is looked at, so a linked folder (`assets/js` pointing elsewhere) is caught
+ * as well as a linked file; the resolved path must then still be inside the theme folder.
+ */
+function refuseLink(themeDir: string, path: string): void {
+  const parts = relative(resolve(themeDir), resolve(path)).split(/[\\/]/);
+  let at = resolve(themeDir);
+  for (const part of parts) {
+    at = join(at, part);
+    if (lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${relative(themeDir, at).split('\\').join('/')} is a symbolic link; put the file or folder itself there`);
+  }
+  const inside = existsSync(path) ? relative(realpathSync(themeDir), realpathSync(path)) : '';
+  if (isAbsolute(inside) || inside.split(/[\\/]/)[0] === '..') throw new Error(`${relative(themeDir, path).split('\\').join('/')} resolves outside the theme folder`);
 }
 
-function filesIn(dir: string, match: RegExp): string[] {
+function filesIn(themeDir: string, dir: string, match: RegExp): string[] {
   if (!existsSync(dir)) return [];
-  refuseLink(dir);
+  refuseLink(themeDir, dir);
   return readdirSync(dir).filter((name) => match.test(name)).sort();
 }
 
@@ -100,6 +111,7 @@ export function isLiquidProject(dir: string): boolean {
 export function themeInfoVersion(themeDir: string): string {
   const path = join(themeDir, 'config', 'settings_schema.json');
   if (!existsSync(path)) throw new Error(`${basename(themeDir)}: there is no config/settings_schema.json`);
+  refuseLink(themeDir, path);
   const schema = JSON.parse(readFileSync(path, 'utf8')) as Array<Record<string, unknown>>;
   const version = schema.find((entry) => entry.name === 'theme_info')?.theme_version;
   if (typeof version !== 'string') throw new Error(`${basename(themeDir)}: settings_schema.json has no theme_info.theme_version`);
@@ -109,7 +121,7 @@ export function themeInfoVersion(themeDir: string): string {
 function readTwin(themeDir: string): Record<string, unknown> {
   const path = join(themeDir, TWIN_FILE);
   if (!existsSync(path)) throw new Error(`${basename(themeDir)}: there is no ${TWIN_FILE} (name, slug, version, ...)`);
-  refuseLink(path);
+  refuseLink(themeDir, path);
   let twin: unknown;
   try {
     twin = JSON.parse(readFileSync(path, 'utf8'));
@@ -145,7 +157,7 @@ function sheetOf(themeDir: string, slug: string, styles: readonly string[], ship
     if (seen.has(path)) continue;
     seen.add(path);
     if (!existsSync(nativePath(themeDir, path))) throw new Error(`${slug}: style ${style} does not exist`);
-    refuseLink(nativePath(themeDir, path));
+    refuseLink(themeDir, nativePath(themeDir, path));
     const text = readFileSync(nativePath(themeDir, path), 'utf8');
     if (/^\s*@import\b/m.test(text)) throw new Error(`${slug}/${path}: @import cannot be concatenated (it must lead its file); inline it in the source`);
     sources.push({ file: path, text });
@@ -201,7 +213,11 @@ async function scriptOf(themeDir: string, slug: string, previous: LiquidPackageS
         name: 'theme-only',
         setup(context) {
           context.onLoad({ filter: /.*/ }, (args) => {
-            if (lstatSync(args.path).isSymbolicLink()) return { errors: [{ text: `${slug}: ${relative(themeDir, args.path)} is a symbolic link; put the file itself there` }] };
+            try {
+              refuseLink(themeDir, args.path);
+            } catch (error) {
+              return { errors: [{ text: `${slug}: ${(error as Error).message}` }] };
+            }
             const bytes = readFileSync(args.path);
             inputs[args.path] = sha256(bytes);
             return { contents: bytes, loader: 'default', resolveDir: dirname(args.path) };
@@ -260,24 +276,24 @@ export async function packageLiquidTheme(options: LiquidPackageOptions): Promise
 
   const contents = new Map<string, Buffer>();
   const take = (path: string): void => {
-    refuseLink(nativePath(themeDir, path));
+    refuseLink(themeDir, nativePath(themeDir, path));
     contents.set(path, readFileSync(nativePath(themeDir, path)));
   };
-  for (const dir of LIQUID_DIRS) for (const file of filesIn(join(themeDir, dir), /\.liquid$/)) take(`${dir}/${file}`);
+  for (const dir of LIQUID_DIRS) for (const file of filesIn(themeDir, join(themeDir, dir), /\.liquid$/)) take(`${dir}/${file}`);
   take('config/settings_schema.json');
-  for (const file of filesIn(join(themeDir, 'locales'), /\.json$/)) take(`locales/${file}`);
-  for (const file of filesIn(join(themeDir, 'demos'), /\.(?:json|jpg)$/)) take(`demos/${file}`);
+  for (const file of filesIn(themeDir, join(themeDir, 'locales'), /\.json$/)) take(`locales/${file}`);
+  for (const file of filesIn(themeDir, join(themeDir, 'demos'), /\.(?:json|jpg)$/)) take(`demos/${file}`);
   for (const file of ['demo.json', 'theme.jpg', 'screenshots.json']) if (existsSync(join(themeDir, file))) take(file);
 
   // Fonts and assets first: the sheet names them by sha256.
   const shipped = new Map<string, string>();
-  for (const file of filesIn(join(themeDir, 'fonts'), /\.woff2$/)) {
+  for (const file of filesIn(themeDir, join(themeDir, 'fonts'), /\.woff2$/)) {
     take(`fonts/${file}`);
     shipped.set(`fonts/${file}`, sha256(contents.get(`fonts/${file}`)!));
   }
   const styles = options.styles ?? stylesOf(themeDir, buildConfig?.styles);
   const styleFiles = new Set(styles.map((style) => posix.normalize(style.split('\\').join('/'))));
-  for (const file of filesIn(join(themeDir, 'assets'), /\.(?:png|jpe?g|gif|webp|avif|svg|ico|woff2?|css)$/)) {
+  for (const file of filesIn(themeDir, join(themeDir, 'assets'), /\.(?:png|jpe?g|gif|webp|avif|svg|ico|woff2?|css)$/)) {
     // A stylesheet the theme lists in `build.styles` is already inside theme.css.
     if (file === 'theme.css' || styleFiles.has(`assets/${file}`)) continue;
     take(`assets/${file}`);

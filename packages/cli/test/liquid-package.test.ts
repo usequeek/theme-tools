@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
@@ -118,6 +118,41 @@ describe('packageLiquidTheme, links', () => {
     const script = miniTheme({ 'assets/js/greet.js': null });
     symlinkSync(join(elsewhere, 'secret.js'), join(script, 'assets', 'js', 'greet.js'));
     await expect(pack(script)).rejects.toThrow('assets/js/greet.js is a symbolic link');
+  });
+
+  it('refuses a linked folder below the top level: assets/js, config/, a style folder, and a link that stays inside the theme', async () => {
+    const elsewhere = scratch();
+    mkdirSync(join(elsewhere, 'js'), { recursive: true });
+    writeFileSync(join(elsewhere, 'js', 'open.js'), "export const open = () => 'SECRET';\n");
+    writeFileSync(join(elsewhere, 'js', 'greet.js'), "export const greet = () => 'SECRET';\n");
+
+    const script = miniTheme();
+    rmSync(join(script, 'assets', 'js'), { recursive: true });
+    symlinkSync(join(elsewhere, 'js'), join(script, 'assets', 'js'));
+    await expect(pack(script)).rejects.toThrow('assets/js is a symbolic link');
+
+    const config = miniTheme();
+    mkdirSync(join(elsewhere, 'config'));
+    writeFileSync(join(elsewhere, 'config', 'settings_schema.json'), readFileSync(join(config, 'config', 'settings_schema.json')));
+    rmSync(join(config, 'config'), { recursive: true });
+    symlinkSync(join(elsewhere, 'config'), join(config, 'config'));
+    await expect(pack(config)).rejects.toThrow('config is a symbolic link');
+
+    const styles = miniTheme();
+    mkdirSync(join(elsewhere, 'styles'));
+    writeFileSync(join(elsewhere, 'styles', 'home.css'), '.secret {}\n');
+    rmSync(join(styles, 'styles'), { recursive: true });
+    symlinkSync(join(elsewhere, 'styles'), join(styles, 'styles'));
+    await expect(pack(styles)).rejects.toThrow('styles is a symbolic link');
+
+    // Even a link that stays inside the theme is not followed: the package holds each file where it is.
+    const inside = miniTheme();
+    rmSync(join(inside, 'assets', 'js', 'greet.js'));
+    mkdirSync(join(inside, 'assets', 'shared'));
+    writeFileSync(join(inside, 'assets', 'shared', 'greet.js'), "export const greet = () => 'x';\n");
+    symlinkSync(join(inside, 'assets', 'shared'), join(inside, 'assets', 'js', 'more'));
+    writeFileSync(join(inside, 'assets', 'theme.js'), "import { greet } from './js/more/greet.js';\nconsole.log(greet());\n");
+    await expect(pack(inside)).rejects.toThrow('assets/js/more is a symbolic link');
   });
 });
 
