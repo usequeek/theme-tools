@@ -32,7 +32,7 @@ describe('the fixture theme', () => {
     const findings = await check({ 'layout/theme.liquid': '<div>{{ content_for_layout }}</div><p>x</p>' });
     expect(findings.length).toBeGreaterThan(0);
     for (const finding of findings) {
-      expect(finding.where).toMatch(/^[^:]+\.liquid/);
+      expect(finding.where).toMatch(/^(?:[A-Za-z]:)?[^:]+\.liquid/);
       expect(finding.docs).toBe(`https://github.com/usequeek/theme-tools/blob/main/packages/theme-check/README.md#${finding.rule.replace('/', '')}`);
       expect(finding.fix.length).toBeGreaterThan(10);
     }
