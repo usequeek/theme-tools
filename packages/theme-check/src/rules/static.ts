@@ -39,6 +39,7 @@ export const structureRule: Rule = {
   id: 'theme/structure',
   summary: 'Every required file, block, page and shell is present',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const missing = (paths: string[], label: string): Finding[] =>
       paths.filter((path) => !context.exists(path)).map((path) =>
@@ -108,6 +109,7 @@ export const demoStoreRule: Rule = {
   id: 'theme/demo-store',
   summary: 'Every demo store is a believable store that identifies itself as this theme',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const findings: Finding[] = [];
 
@@ -177,6 +179,7 @@ export const demoStoresRule: Rule = {
   id: 'theme/demo-stores',
   summary: 'demos/ and the `demos` declaration in theme.config.ts agree',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const findings: Finding[] = [];
     const at = `${context.env.root}theme.config.ts`;
@@ -246,6 +249,7 @@ export const demoArtRule: Rule = {
   id: 'theme/demo-art-hosting',
   summary: 'At submission, every demo image in every store is on Queek media, not a foreign host or a local file (Queek moves them for you)',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     // Queek moves demo art onto its CDN when a theme is submitted, so a
     // developer references any public URL; only the submission run checks it.
@@ -272,6 +276,7 @@ export const codeQualityRule: Rule = {
   id: 'theme/code-quality',
   summary: 'Header wiring, client directives, and no cross-theme imports',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const findings: Finding[] = [];
     const headerSources = (): string => {
@@ -379,6 +384,7 @@ export const sdkBoundaryRule: Rule = {
   id: 'theme/core-boundary',
   summary: 'No SDK or framework imports, no app-code imports or escapes, no direct API calls, no store mutations',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const findings: Finding[] = [];
 
@@ -466,6 +472,7 @@ export const moduleContractRule: Rule = {
   id: 'theme/module-contract',
   summary: 'The theme module is typed as ThemeModule, so its shape is compiler-enforced',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const source = context.read('index.ts') ?? context.read('index.tsx');
     if (source === null) {
@@ -520,6 +527,7 @@ export const selectionMetadataRule: Rule = {
   id: 'theme/selection-metadata',
   summary: 'best_for / auto_pick / min_images are values the backend picker can use',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const variants = (context.manifest?.variants ?? {}) as unknown as Record<string, Array<Record<string, unknown>>>;
     const findings: Finding[] = [];
@@ -555,6 +563,7 @@ export const demoCompletenessRule: Rule = {
   id: 'theme/demo-completeness',
   summary: 'Every auto-pickable variant is demonstrated in demo.json (and, advisably, in every alternative store)',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     if (!context.manifest) return [];
 
@@ -606,6 +615,7 @@ export const subscribeScopeRule: Rule = {
   id: 'theme/subscribe-scope',
   summary: 'Declares a subscribe scope with exactly one default variant',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     if (!context.manifest) return [];
 
@@ -645,6 +655,7 @@ export const demoBlockTypesRule: Rule = {
   id: 'theme/demo-block-types',
   summary: 'Every section in every demo store is a block type core can render',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const findings: Finding[] = [];
 
@@ -688,6 +699,7 @@ export const compositionVariantsRule: Rule = {
   id: 'theme/composition-variants',
   summary: 'Every section names a variant its theme implements',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     if (context.retired || !context.manifest) return [];
     const declared = (context.manifest as unknown as { variants?: Record<string, Array<{ id?: unknown }>> }).variants ?? {};
@@ -731,6 +743,7 @@ export const identityRule: Rule = {
   id: 'theme/identity',
   summary: 'manifest, config, demo and directory all agree on the slug',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const manifestSlug = (context.manifest as unknown as { slug?: string } | null)?.slug;
     const configSlug = (context.read('theme.config.ts') ?? '').match(/slug:\s*'([a-z0-9-]+)'/)?.[1];
@@ -773,6 +786,7 @@ export const productMetafieldsRule: Rule = {
   id: 'theme/product-page-places-metafields',
   summary: 'Every product page places the core-owned <ProductMetafields /> section',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const source = context.read('pages/product.tsx');
     // No product page (a chrome-only theme renders product details through its
@@ -793,6 +807,7 @@ export const poweredByRule: Rule = {
   id: 'theme/footer-shows-powered-by',
   summary: 'Every footer variant renders the core-owned <PoweredByQueek /> attribution',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     // Footer implementations live in footers/*.tsx; themes without that dir
     // (default, _bare, the starter) render footer.tsx instead. footer.tsx is
@@ -886,6 +901,7 @@ export const templateDescriptionRule: Rule = {
   id: 'theme/template-description',
   summary: 'Every template carries a description an AI can choose it by (≤ 300 chars)',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     if (context.retired || context.declaredDemos === null) return [];
     return templatesOf(context).flatMap(({ id, description, where }) => {
@@ -908,6 +924,7 @@ export const templateScreenshotRule: Rule = {
   id: 'theme/template-screenshot',
   summary: 'Every template has a 1280×800 screenshot, uploaded to Queek media',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     if (context.retired || context.declaredDemos === null) return [];
     const lock = ((): Record<string, string> => {
@@ -943,6 +960,7 @@ export const templateChromeRule: Rule = {
   id: 'theme/template-chrome',
   summary: "A template's header and footer are variants the theme implements",
   kind: 'static',
+  scope: 'theme',
   run(context) {
     if (context.retired || !context.manifest) return [];
     const variants = (context.manifest.variants ?? {}) as unknown as Record<string, Array<{ id: string }>>;
@@ -974,6 +992,7 @@ export const templateStyleRule: Rule = {
   id: 'theme/template-style',
   summary: "A section's style keys are fields its variant declares",
   kind: 'static',
+  scope: 'theme',
   run(context) {
     if (context.retired || !context.manifest) return [];
     const variants = (context.manifest.variants ?? {}) as unknown as Record<string, Array<{ id: string; fields?: Record<string, unknown> }>>;
@@ -1027,6 +1046,7 @@ export const templateBusinessRule: Rule = {
   id: 'theme/template-business',
   summary: "Every template names its own business in the platform's vocabulary",
   kind: 'static',
+  scope: 'theme',
   run(context) {
     if (context.retired || context.declaredDemos === null) return [];
     // The resolved vocabulary on the context (checkTheme puts it there:
@@ -1110,6 +1130,7 @@ export const templateVersionsRule: Rule = {
   id: 'theme/template-versions',
   summary: 'Every design has its own home: no two list the same sections in the same order',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     if (context.retired) return [];
     const findings: Finding[] = [];
@@ -1151,6 +1172,7 @@ export const templateDesignsRule: Rule = {
   id: 'theme/template-designs',
   summary: "Every design names its template; a template's designs share its label and business and are told apart by design_label",
   kind: 'static',
+  scope: 'theme',
   run(context) {
     if (context.retired || context.declaredDemos === null) return [];
     const findings: Finding[] = [];
@@ -1248,6 +1270,7 @@ export const templatePagesRule: Rule = {
   id: 'theme/template-pages',
   summary: 'Every template ships about, sales and landing pages; sales and landing sell products',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     // The single-page default theme renders one page whatever the URL.
     if (context.retired || !context.pageBased) return [];
@@ -1361,6 +1384,7 @@ export const templateCopyRule: Rule = {
   id: 'theme/template-copy',
   summary: 'Template copy carries no demo store identity — name, place, naira amount, promise, schedule or founding date; manifest notes carry no claim, service or turnaround either',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     if (context.retired || !context.manifest) return [];
     const declared = declaredFieldsByVariant(context.manifest.variants);
@@ -1504,6 +1528,7 @@ export const vendorFactsRule: Rule = {
   id: 'theme/vendor-facts',
   summary: "A vendor's tagline, address, phone, email or description never falls back to the theme's own words",
   kind: 'static',
+  scope: 'theme',
   run(context) {
     if (context.retired) return [];
     const findings: Finding[] = [];
@@ -1535,6 +1560,7 @@ export const fontsSelfHostedRule: Rule = {
   id: 'theme/fonts-self-hosted',
   summary: 'Theme fonts ship as files in the theme: next/font/google (fails builds) and a Google Fonts @import (dropped or render-blocking) are rejected',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const findings: Finding[] = [];
     const fix = `Put the font's .woff2 files in ${context.env.root}fonts/ and declare them in fonts/fonts.css with @font-face (font-display: swap), imported from layout.tsx. Do not use next/font/local: a theme may not import next/* at all (theme/core-boundary). next/font/google downloads fonts during the build, and a build fails when Google answers with a font URL the bundler cannot parse (the error reads "next/font/google queries have exactly one entry"). Files in the theme build the same way every time.`;
@@ -1585,6 +1611,7 @@ export const placeholderContentRule: Rule = {
   id: 'theme/placeholder-content',
   summary: "No demo store still carries the starter's placeholder products or photos, and the theme's description is its own",
   kind: 'static',
+  scope: 'theme',
   run(context) {
     if (context.retired) return [];
     const findings: Finding[] = [];
@@ -1629,6 +1656,7 @@ export const markdownHtmlRule: Rule = {
   id: 'theme/markdown-html',
   summary: 'renderMarkdown elements render as children, never through dangerouslySetInnerHTML',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const findings: Finding[] = [];
     for (const path of themeSourceFiles(context.dir)) {

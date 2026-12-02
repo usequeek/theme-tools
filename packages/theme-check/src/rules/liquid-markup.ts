@@ -1,4 +1,5 @@
 import { closestRuleId } from '../utils/closest-id.js';
+import { liquidFileRule } from '../liquid/file-rule.js';
 import type { Finding, Rule, ThemeContext } from '../types.js';
 import {
   FILTERS, table, ISLAND_ARG, ISLAND_NAME, ISLANDS, REPARENTING_ELEMENTS, RESERVED_WORDS, TAGS, UNSUPPORTED_FILTER_PREFIXES,
@@ -6,15 +7,16 @@ import {
 } from '../liquid/registry.js';
 import {
   at, atNode, attributeName, attributesOf, attributeText, directAttributesOf, elementName, enclosingElements, isAttribute, isElement, leadingText,
-  closure, liquidTheme, reaches, staticText, walk, walkFile, type LiquidFile, type LiquidTheme, type Node,
+  closure, liquidTheme, reaches, staticText, themeSlug, walk, walkFile, type LiquidFile, type LiquidTheme, type Node,
 } from '../liquid/source.js';
 
-/** A rule that checks each parsed Liquid file on its own; silent on a theme with no Liquid. */
-function perFile(id: string, summary: string, check: (context: ThemeContext, file: LiquidFile, theme: LiquidTheme) => Finding[]): Rule {
+/** A `theme`-scope rule that checks each parsed Liquid file against the rest of the tree (a snippet or an asset it names must exist). */
+function perFileInTheme(id: string, summary: string, check: (context: ThemeContext, file: LiquidFile, theme: LiquidTheme) => Finding[]): Rule {
   return {
     id,
     summary,
     kind: 'static',
+    scope: 'theme',
     run(context) {
       const theme = liquidTheme(context);
       return theme.files.flatMap((file) => (file.ast ? check(context, file, theme) : []));
@@ -31,41 +33,39 @@ const quoted = (text: string): string => `\`${text.replace(/\s+/g, ' ').slice(0,
 const GRAMMAR_TAGS = new Set(['assign', 'capture', 'case', 'cycle', 'decrement', 'echo', 'for', 'if', 'increment', 'render', 'tablerow', 'unless']);
 const GRAMMAR_BRANCHES = new Set(['elsif', 'when']);
 
-export const syntaxErrorRule: Rule = {
-  id: 'liquid/syntax-error',
-  summary: 'every Liquid file parses: balanced tags and HTML, and arguments the strict renderer can read',
-  kind: 'static',
-  run(context) {
+export const syntaxErrorRule = liquidFileRule(
+  'liquid/syntax-error',
+  'every Liquid file parses: balanced tags and HTML, and arguments the strict renderer can read',
+  (context, file) => {
     const findings: Finding[] = [];
-    for (const file of liquidTheme(context).files) {
-      if (file.error) {
-        findings.push(at(context, 'liquid/syntax-error', 'reject', file.path, file.error.line, `the file does not parse: ${file.error.message}`,
-          'Close every tag and HTML element it opens (an element opened inside an `{% if %}` closes inside the same branch). The renderer fails the whole section on a syntax error.'));
-        continue;
-      }
-      walkFile(file, (node) => {
-        const name = node.type === 'LiquidTag' ? node.name : node.type === 'LiquidBranch' && GRAMMAR_BRANCHES.has(node.name) ? node.name : null;
-        if (!name || (node.type === 'LiquidTag' && !GRAMMAR_TAGS.has(name)) || typeof node.markup !== 'string' || node.markup.trim() === '') return;
-        const hint = name === 'render' && node.markup.includes('|')
-          ? 'The arguments of `render` take values, not filters: assign the filtered value first, then pass the variable.'
-          : name === 'if' || name === 'elsif' || name === 'unless'
-            ? 'Conditions chain `and`/`or` from right to left and `contains` takes a plain value: nest the `if` tags instead of combining the comparisons.'
-            : 'Check the tag against the Liquid syntax; the renderer reads it in strict mode.';
-        findings.push(atNode(context, 'liquid/syntax-error', 'reject', file, node, `\`{% ${name} %}\` has arguments the renderer cannot read: ${quoted(node.markup)}`, hint));
-      });
-      // `{{ … }}` is parsed as strictly as a tag: a word where a filter belongs, a doubled pipe, a missing name.
-      walkFile(file, (node) => {
-        if (node.type === 'LiquidVariableOutput' && typeof node.markup === 'string' && node.markup.trim() !== '') {
-          findings.push(atNode(context, 'liquid/syntax-error', 'reject', file, node, `\`{{ ${node.markup.trim()} }}\` is not an expression the renderer can read`,
-            'Check for two values side by side, a doubled `|`, or a filter with no name; the renderer fails the section on it.'));
-        }
-      });
+    if (file.error) {
+      findings.push(at(context, 'liquid/syntax-error', 'reject', file.path, file.error.line, `the file does not parse: ${file.error.message}`,
+        'Close every tag and HTML element it opens (an element opened inside an `{% if %}` closes inside the same branch). The renderer fails the whole section on a syntax error.'));
+      return findings;
     }
+    walkFile(file, (node) => {
+      const name = node.type === 'LiquidTag' ? node.name : node.type === 'LiquidBranch' && GRAMMAR_BRANCHES.has(node.name) ? node.name : null;
+      if (!name || (node.type === 'LiquidTag' && !GRAMMAR_TAGS.has(name)) || typeof node.markup !== 'string' || node.markup.trim() === '') return;
+      const hint = name === 'render' && node.markup.includes('|')
+        ? 'The arguments of `render` take values, not filters: assign the filtered value first, then pass the variable.'
+        : name === 'if' || name === 'elsif' || name === 'unless'
+          ? 'Conditions chain `and`/`or` from right to left and `contains` takes a plain value: nest the `if` tags instead of combining the comparisons.'
+          : 'Check the tag against the Liquid syntax; the renderer reads it in strict mode.';
+      findings.push(atNode(context, 'liquid/syntax-error', 'reject', file, node, `\`{% ${name} %}\` has arguments the renderer cannot read: ${quoted(node.markup)}`, hint));
+    });
+    // `{{ … }}` is parsed as strictly as a tag: a word where a filter belongs, a doubled pipe, a missing name.
+    walkFile(file, (node) => {
+      if (node.type === 'LiquidVariableOutput' && typeof node.markup === 'string' && node.markup.trim() !== '') {
+        findings.push(atNode(context, 'liquid/syntax-error', 'reject', file, node, `\`{{ ${node.markup.trim()} }}\` is not an expression the renderer can read`,
+          'Check for two values side by side, a doubled `|`, or a filter with no name; the renderer fails the section on it.'));
+      }
+    });
     return findings;
   },
-};
+  false,
+);
 
-export const unsupportedTagFilterRule = perFile(
+export const unsupportedTagFilterRule = liquidFileRule(
   'liquid/unsupported-tag-filter',
   'only the tags and filters the renderer has: no include, section, form, paginate, javascript or unknown filters',
   (context, file) => {
@@ -87,7 +87,7 @@ export const unsupportedTagFilterRule = perFile(
   },
 );
 
-export const reservedWordRule = perFile(
+export const reservedWordRule = liquidFileRule(
   'liquid/reserved-word',
   'no variable named empty, blank, true, false, nil or null: Liquid reads those as values',
   (context, file) => {
@@ -121,7 +121,7 @@ function dynamicNameRisk(name: unknown): 'handler' | 'reserved' | null {
   return null;
 }
 
-export const reservedAttributeRule = perFile(
+export const reservedAttributeRule = liquidFileRule(
   'liquid/reserved-attribute',
   'no data-qk-* attributes: the adapter owns them and strips a theme\'s',
   (context, file) => {
@@ -170,7 +170,7 @@ function printsJson(nodes: unknown): boolean {
   return found;
 }
 
-export const jsonInAttributeRule = perFile(
+export const jsonInAttributeRule = liquidFileRule(
   'liquid/json-in-attribute',
   '`| json` only inside <script>, a single-quoted attribute, or followed by `| escape` (never in an unquoted attribute)',
   (context, file) => {
@@ -261,7 +261,7 @@ const URL_ATTRIBUTES = new Set(['href', 'src', 'action', 'formaction', 'xlink:hr
 const SCRIPT_SCHEME = /^(?:javascript|vbscript):/i;
 const ACTIVE_STYLE = /url\(\s*['"]?\s*(?:javascript|vbscript):|expression\s*\(/i;
 
-export const noInlineScriptRule = perFile(
+export const noInlineScriptRule = liquidFileRule(
   'liquid/no-inline-script',
   'no <script> but application/json, no on* handlers, srcdoc or script URLs, no names built with Liquid, no <base> or <meta http-equiv>',
   (context, file) => {
@@ -334,7 +334,7 @@ const NOSCRIPT_CLOSE = new RegExp([...'</noscript'].join(`${GAP}*`), 'i');
 const FOREIGN_PARENTS = new Set(['svg', 'math', 'noscript']);
 const RAW_TEXT_ELEMENTS = new Set(['style', 'script', 'title', 'textarea', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript']);
 
-export const noRawTextInForeignRule = perFile(
+export const noRawTextInForeignRule = liquidFileRule(
   'liquid/no-raw-text-in-foreign',
   'no <style>, <script>, <title>, <textarea>, <xmp>, <iframe>, <noembed>, <noframes> or <noscript> inside <svg>, <math> or <noscript>',
   (context, file) => {
@@ -400,7 +400,7 @@ function islandTags(file: LiquidFile): Array<{ node: Node; ancestors: readonly N
   return tags;
 }
 
-export const islandKnownRule = perFile(
+export const islandKnownRule = liquidFileRule(
   'liquid/island-known',
   'every {% island %} names an island Queek renders, passes scalar arguments it reads, and gives the ones it needs',
   (context, file) => {
@@ -446,7 +446,7 @@ export const islandKnownRule = perFile(
   },
 );
 
-export const islandPlacementRule = perFile(
+export const islandPlacementRule = liquidFileRule(
   'liquid/island-placement',
   'no {% island %} inside p, a, button, label, headings, table parts or select: the HTML parser moves it',
   (context, file) => {
@@ -473,6 +473,7 @@ export const layoutSingleRootRule: Rule = {
   id: 'liquid/layout-single-root',
   summary: 'layout/theme.liquid is one root element, carrying class theme-<slug>, around {{ content_for_layout }}',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const theme = liquidTheme(context);
     if (!theme.present) return [];
@@ -556,6 +557,7 @@ export const announcementClassRule: Rule = {
   id: 'liquid/announcement-class',
   summary: 'the announcement bar keeps a class containing "announcement": the editor finds the region by it',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const theme = liquidTheme(context);
     const findings: Finding[] = [];
@@ -588,6 +590,7 @@ export const productMarkerRule: Rule = {
   id: 'liquid/product-marker',
   summary: 'every products--* section emits data-queek-product on each product it draws',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const theme = liquidTheme(context);
     return theme.files
@@ -601,7 +604,7 @@ export const productMarkerRule: Rule = {
 // ---------------------------------------------------------------------------------------------------------------------
 // references
 
-export const missingSnippetRule = perFile(
+export const missingSnippetRule = perFileInTheme(
   'liquid/missing-snippet',
   '{% render %} names a snippet that exists, as a quoted string',
   (context, file, theme) => {
@@ -619,7 +622,7 @@ export const missingSnippetRule = perFile(
   },
 );
 
-export const missingAssetRule = perFile(
+export const missingAssetRule = perFileInTheme(
   'liquid/missing-asset',
   '`| asset_url` names a file that exists under assets/',
   (context, file) => {
@@ -640,23 +643,21 @@ export const missingAssetRule = perFile(
 // ---------------------------------------------------------------------------------------------------------------------
 // size, depth, complexity, remote assets, image dimensions (warnings, like the checks they are modelled on)
 
-export const maxFileSizeRule: Rule = {
-  id: 'liquid/max-file-size',
-  summary: 'a layout, section, snippet or template stays under 256 KB (its schema not counted)',
-  kind: 'static',
-  run(context) {
-    return liquidTheme(context).files.flatMap((file) => {
-      const bytes = Buffer.byteLength(file.source.replace(/{%-?\s*schema\s*-?%}[\s\S]*?{%-?\s*endschema\s*-?%}/g, ''));
-      return bytes > MAX_LIQUID_FILE_BYTES
-        ? [at(context, 'liquid/max-file-size', 'reject', file.path, null, `the file is ${Math.round(bytes / 1024)} KB, over the ${MAX_LIQUID_FILE_BYTES / 1024} KB limit`, 'Split it into snippets.')]
-        : [];
-    });
+export const maxFileSizeRule = liquidFileRule(
+  'liquid/max-file-size',
+  'a layout, section, snippet or template stays under 256 KB (its schema not counted)',
+  (context, file) => {
+    const bytes = Buffer.byteLength(file.source.replace(/{%-?\s*schema\s*-?%}[\s\S]*?{%-?\s*endschema\s*-?%}/g, ''));
+    return bytes > MAX_LIQUID_FILE_BYTES
+      ? [at(context, 'liquid/max-file-size', 'reject', file.path, null, `the file is ${Math.round(bytes / 1024)} KB, over the ${MAX_LIQUID_FILE_BYTES / 1024} KB limit`, 'Split it into snippets.')]
+      : [];
   },
-};
+  false,
+);
 
 const NESTING_TAGS = new Set(['if', 'unless', 'for', 'case', 'tablerow']);
 
-export const nestingDepthRule = perFile('liquid/nesting-depth', `no if, unless, for, case or tablerow nested more than ${MAX_NESTING_DEPTH} deep`, (context, file) => {
+export const nestingDepthRule = liquidFileRule('liquid/nesting-depth', `no if, unless, for, case or tablerow nested more than ${MAX_NESTING_DEPTH} deep`, (context, file) => {
   const findings: Finding[] = [];
   walkFile(file, (node, ancestors) => {
     if (node.type !== 'LiquidTag' || !NESTING_TAGS.has(node.name)) return;
@@ -668,7 +669,7 @@ export const nestingDepthRule = perFile('liquid/nesting-depth', `no if, unless, 
   return findings;
 });
 
-export const complexityRule = perFile('liquid/complexity', `a file's branches and loops add up to at most ${MAX_COMPLEXITY}`, (context, file) => {
+export const complexityRule = liquidFileRule('liquid/complexity', `a file's branches and loops add up to at most ${MAX_COMPLEXITY}`, (context, file) => {
   let complexity = 1;
   walkFile(file, (node, ancestors) => {
     if (node.type === 'LiquidTag' && ['if', 'unless', 'case', 'for', 'tablerow'].includes(node.name)) complexity++;
@@ -686,7 +687,7 @@ export const complexityRule = perFile('liquid/complexity', `a file's branches an
 const REMOTE = /^(?:https?:)?\/\//i;
 const REMOTE_ATTRIBUTES = table<string[]>({ img: ['src'], source: ['src', 'srcset'], video: ['src', 'poster'], audio: ['src'], link: ['href'], script: ['src'] });
 
-export const remoteAssetRule = perFile('liquid/remote-asset', 'images, media and stylesheets come from the theme or the store, not from another host', (context, file) => {
+export const remoteAssetRule = liquidFileRule('liquid/remote-asset', 'images, media and stylesheets come from the theme or the store, not from another host', (context, file) => {
   const findings: Finding[] = [];
   walkFile(file, (node) => {
     if (!isElement(node)) return;
@@ -703,7 +704,7 @@ export const remoteAssetRule = perFile('liquid/remote-asset', 'images, media and
   return findings;
 });
 
-export const imgWidthAndHeightRule = perFile('liquid/img-width-and-height', 'a literal <img> has width and height, so the page does not shift when it loads', (context, file) => {
+export const imgWidthAndHeightRule = liquidFileRule('liquid/img-width-and-height', 'a literal <img> has width and height, so the page does not shift when it loads', (context, file) => {
   const findings: Finding[] = [];
   walkFile(file, (node) => {
     if (!isElement(node) || elementName(node) !== 'img') return;
@@ -724,58 +725,54 @@ const STYLE_VAR_VALUE = /^[A-Za-z0-9 #%.,()+\-*/]{1,200}$/;
 const STYLE_VAR_FORBIDDEN = /url\s*\(|image\s*\(|image-set\s*\(|src\s*\(|attr\s*\(|env\s*\(|expression|\/\*|\*\//i;
 const PIECE = '\u0001';
 
-export const styleVarsRule: Rule = {
-  id: 'liquid/style-vars',
-  summary: '{% style %} only in layout/theme.liquid, holding only `.theme-<slug> { --name: value; }` rules with values from a short alphabet',
-  kind: 'static',
-  run(context) {
-    const theme = liquidTheme(context);
+export const styleVarsRule = liquidFileRule(
+  'liquid/style-vars',
+  '{% style %} only in layout/theme.liquid, holding only `.theme-<slug> { --name: value; }` rules with values from a short alphabet',
+  (context, file) => {
     const findings: Finding[] = [];
-    for (const file of theme.files) {
-      if (!file.ast) continue;
-      const fail = (node: Node, message: string, fix: string): void => {
-        findings.push(atNode(context, 'liquid/style-vars', 'reject', file, node, message, fix));
-      };
-      walkFile(file, (node) => {
-        if (node.type !== 'LiquidRawTag' || node.name !== 'style') return;
-        if (file.path !== 'layout/theme.liquid') {
-          fail(node, '`{% style %}` is for the layout only: it sets the theme\'s variables from its settings', 'Move it to `layout/theme.liquid`, or write the rules in a stylesheet under `assets/`.');
-          return;
+    const slug = themeSlug(context);
+    const fail = (node: Node, message: string, fix: string): void => {
+      findings.push(atNode(context, 'liquid/style-vars', 'reject', file, node, message, fix));
+    };
+    walkFile(file, (node) => {
+      if (node.type !== 'LiquidRawTag' || node.name !== 'style') return;
+      if (file.path !== 'layout/theme.liquid') {
+        fail(node, '`{% style %}` is for the layout only: it sets the theme\'s variables from its settings', 'Move it to `layout/theme.liquid`, or write the rules in a stylesheet under `assets/`.');
+        return;
+      }
+      const body = String(node.body?.value ?? '');
+      // Liquid tags (`if`, `assign`) shape the block and print nothing themselves; an output is one value.
+      const text = body.replace(/\{%-?[\s\S]*?-?%\}/g, '').replace(/\{\{-?[\s\S]*?-?\}\}/g, PIECE);
+      const selector = `.theme-${slug}`;
+      let rest = text;
+      const rules = /([^{}]*)\{([^{}]*)\}/g;
+      let count = 0;
+      for (const rule of text.matchAll(rules)) {
+        count += 1;
+        rest = rest.replace(rule[0], '');
+        if (rule[1].trim() !== selector) {
+          fail(node, `the \`{% style %}\` selector \`${rule[1].trim().slice(0, 60)}\` is not \`${selector}\`: this block sets variables on the theme root only`, `Write \`${selector} { --name: value; }\`; rules for the page go in a stylesheet under \`assets/\`.`);
+          continue;
         }
-        const body = String(node.body?.value ?? '');
-        // Liquid tags (`if`, `assign`) shape the block and print nothing themselves; an output is one value.
-        const text = body.replace(/\{%-?[\s\S]*?-?%\}/g, '').replace(/\{\{-?[\s\S]*?-?\}\}/g, PIECE);
-        const selector = `.theme-${theme.slug}`;
-        let rest = text;
-        const rules = /([^{}]*)\{([^{}]*)\}/g;
-        let count = 0;
-        for (const rule of text.matchAll(rules)) {
-          count += 1;
-          rest = rest.replace(rule[0], '');
-          if (rule[1].trim() !== selector) {
-            fail(node, `the \`{% style %}\` selector \`${rule[1].trim().slice(0, 60)}\` is not \`${selector}\`: this block sets variables on the theme root only`, `Write \`${selector} { --name: value; }\`; rules for the page go in a stylesheet under \`assets/\`.`);
-            continue;
-          }
-          for (const declaration of rule[2].split(';')) {
-            if (declaration.trim() === '') continue;
-            const colon = declaration.indexOf(':');
-            const property = colon < 0 ? '' : declaration.slice(0, colon).trim();
-            const value = colon < 0 ? '' : declaration.slice(colon + 1).trim().split(PIECE).join('0');
-            if (!STYLE_VAR_PROPERTY.test(property) || declaration.slice(0, colon).includes(PIECE)) {
-              fail(node, `\`${declaration.trim().slice(0, 60)}\` in \`{% style %}\` is not a custom property declaration`, 'Declare variables only: `--dx-logo-h: {{ settings.header.logo_height }}px;`.');
-            } else if (!STYLE_VAR_VALUE.test(value) || STYLE_VAR_FORBIDDEN.test(value)) {
-              fail(node, `the value of \`${property}\` holds something a variable value may not: only letters, digits, spaces and \`# % . , ( ) + - * /\`, no \`url()\`, \`image-set()\`, \`attr()\`, quote, \`;\`, \`:\`, \`{\`, \`}\`, \`<\`, \`&\`, \`\\\`, \`@\` or comment`, 'Pass a number, a colour or a keyword, and write the unit after the output: `{{ settings.size }}px`.');
-            }
+        for (const declaration of rule[2].split(';')) {
+          if (declaration.trim() === '') continue;
+          const colon = declaration.indexOf(':');
+          const property = colon < 0 ? '' : declaration.slice(0, colon).trim();
+          const value = colon < 0 ? '' : declaration.slice(colon + 1).trim().split(PIECE).join('0');
+          if (!STYLE_VAR_PROPERTY.test(property) || declaration.slice(0, colon).includes(PIECE)) {
+            fail(node, `\`${declaration.trim().slice(0, 60)}\` in \`{% style %}\` is not a custom property declaration`, 'Declare variables only: `--dx-logo-h: {{ settings.header.logo_height }}px;`.');
+          } else if (!STYLE_VAR_VALUE.test(value) || STYLE_VAR_FORBIDDEN.test(value)) {
+            fail(node, `the value of \`${property}\` holds something a variable value may not: only letters, digits, spaces and \`# % . , ( ) + - * /\`, no \`url()\`, \`image-set()\`, \`attr()\`, quote, \`;\`, \`:\`, \`{\`, \`}\`, \`<\`, \`&\`, \`\\\`, \`@\` or comment`, 'Pass a number, a colour or a keyword, and write the unit after the output: `{{ settings.size }}px`.');
           }
         }
-        if (count === 0 || rest.trim() !== '') {
-          fail(node, '`{% style %}` holds text outside a `.theme-<slug> { … }` rule', `Hold one rule, \`${selector} { --name: value; }\`.`);
-        }
-      });
-    }
+      }
+      if (count === 0 || rest.trim() !== '') {
+        fail(node, '`{% style %}` holds text outside a `.theme-<slug> { … }` rule', `Hold one rule, \`${selector} { --name: value; }\`.`);
+      }
+    });
     return findings;
   },
-};
+);
 
 export const LIQUID_MARKUP_RULES: Rule[] = [
   syntaxErrorRule, unsupportedTagFilterRule, reservedWordRule, missingSnippetRule, missingAssetRule,

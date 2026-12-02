@@ -24,6 +24,7 @@ export const variantParityRule: Rule = {
   id: 'theme/variant-parity',
   summary: 'Every manifest variant has a renderer, and vice versa',
   kind: 'render',
+  scope: 'theme',
   run(context) {
     if (context.retired) return [];
     const path = indexPath(context);
@@ -57,6 +58,7 @@ export const fieldParityRule: Rule = {
   id: 'theme/field-parity',
   summary: 'Each variant declares exactly the fields its renderer reads',
   kind: 'render',
+  scope: 'theme',
   run(context) {
     if (context.retired) return [];
     const path = indexPath(context);
@@ -81,6 +83,7 @@ export const designTokensRule: Rule = {
   id: 'theme/design-tokens',
   summary: 'Declares a complete token set, and its CSS actually consumes it',
   kind: 'render',
+  scope: 'theme',
   async run(context) {
     if (context.retired) return [];
 

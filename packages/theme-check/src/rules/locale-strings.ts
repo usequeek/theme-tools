@@ -93,6 +93,7 @@ export const localeKeyNamingRule: Rule = {
   id: 'theme/locale-key-naming',
   summary: 'Locale keys are dotted lowercase scope.thing.state (≤40 chars, no hyphens), values are strings or plural maps (≤1000 chars, no HTML, no empties)',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const files = localeFiles(context);
     if (files.length === 0) return [];
@@ -232,6 +233,7 @@ export const localeFileParityRule: Rule = {
   id: 'theme/locale-file-parity',
   summary: 'Every locales/{lang}.json key exists in en.default.json, and its {variables} stay a subset of the English ones',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const files = localeFiles(context);
     if (files.length === 0) return [];

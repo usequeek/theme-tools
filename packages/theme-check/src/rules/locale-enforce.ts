@@ -306,6 +306,7 @@ export const localeKeyExistsRule: Rule = {
   id: 'theme/locale-key-exists',
   summary: 'Every t() key exists in the theme dictionary or the kit core dictionary (missing keys render empty)',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const own = ownKeys(context);
     const known = kitCoreKeysFor(context.dir);
@@ -343,6 +344,7 @@ export const localeKeyUnusedRule: Rule = {
   id: 'theme/locale-key-unused',
   summary: 'Keys in en.default.json nothing references are dead copy (info)',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const own = ownKeys(context);
     if (own === null) return [];
@@ -382,6 +384,7 @@ export const noHardcodedStringsRule: Rule = {
   id: 'theme/no-hardcoded-strings',
   summary: 'Shopper-visible JSX text and copy attributes go through t(), not hard-coded literals',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const findings: Finding[] = [];
     for (const path of themeSourceFiles(context.dir)) {

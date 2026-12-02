@@ -147,12 +147,31 @@ export interface ThemeContext {
   read: (relative: string) => string | null;
 }
 
+/**
+ * What a rule's findings are a function of. `file`: one file's bytes (and its path), so the findings of an unchanged
+ * file are reused by the incremental check. `theme`: the whole tree (a name that must exist, a count, a render graph),
+ * so the rule runs again on every check. A rule says which; one that is not sure says `theme`.
+ */
+export type RuleScope = 'file' | 'theme';
+
+/** What a `file`-scope rule reads and how it checks one file; `run` of such a rule is this applied to every file it accepts. */
+export interface FileScope {
+  /** The paths of an upload tree this rule reads (`sections/hero--a.liquid`, `assets/theme.js`). */
+  accepts: (path: string) => boolean;
+  /** The findings for one accepted file, as a function of its bytes, its path and the check's inputs (slug, root, first-party). */
+  run: (context: ThemeContext, path: string) => Finding[];
+}
+
 export interface Rule {
   id: string;
   /** One line, shown by `--list`. */
   summary: string;
   /** Render rules import theme modules and are slow — `--static` skips them. */
   kind: 'static' | 'render';
+  /** Declared by every rule (a test fails one that is not); an undeclared rule is run as `theme`. */
+  scope: RuleScope;
+  /** Present exactly on `file`-scope rules. */
+  file?: FileScope;
   run: (context: ThemeContext) => Finding[] | Promise<Finding[]>;
 }
 

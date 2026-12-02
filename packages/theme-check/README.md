@@ -69,41 +69,43 @@ A theme written in Liquid (`layout/`, `sections/`, `snippets/`, `templates/`, `a
 
 Liquid files are read with an MIT-licensed Liquid and HTML parser, in strict mode, so an error is reported at the line the renderer would fail on. Each finding names the file and line, says what is wrong and how to fix it, and links back to its heading here.
 
-| Rule | Level | What it checks |
-|---|---|---|
-| `liquid/syntax-error` | error | every file parses: tags and HTML elements balance, and tag arguments are ones the strict renderer can read |
-| `liquid/unsupported-tag-filter` | error | only tags and filters the renderer has |
-| `liquid/reserved-word` | error | no variable named `empty`, `blank`, `true`, `false`, `nil` or `null` |
-| `liquid/missing-snippet` | error | `{% render %}` names a snippet that exists, as a quoted string |
-| `liquid/missing-asset` | error | `\| asset_url` names a file that exists under `assets/` |
-| `liquid/schema-valid` | error, warning | section `{% schema %}` blocks and `config/settings_schema.json` |
-| `liquid/file-name` | error | section and template file names, and the required cart files |
-| `liquid/no-framework-section` | error | no section file for a block or variant Queek renders itself |
-| `liquid/layout-single-root` | error | the layout is one root element with `theme-<slug>` around `{{ content_for_layout }}` |
-| `liquid/json-in-attribute` | error | `\| json` only where its quotes cannot break the markup |
-| `liquid/no-inline-script` | error | no inline script, handler, `srcdoc` or `javascript:` link |
-| `liquid/no-raw-text-in-foreign` | error | no raw-text element inside `<svg>`, `<math>` or `<noscript>` |
-| `liquid/reserved-attribute` | error | no `data-qk-*` attributes |
-| `liquid/island-known` | error, warning | every `{% island %}` names a real island and gives it what it reads |
-| `liquid/island-placement` | error | no island inside an element the HTML parser moves |
-| `liquid/announcement-class` | error | the announcement bar keeps a class containing `announcement` |
-| `liquid/product-marker` | error | every `products--*` section marks each product it draws |
-| `liquid/css-scoped` | error | every CSS selector sits under `.theme-<slug>` |
-| `liquid/style-vars` | error | `{% style %}` only in the layout, only `--custom: value` rules on the theme root |
-| `liquid/no-core-flow-styles` | error | no selector for checkout, sign-in or account markup |
-| `liquid/js-boundary` | error, warning | theme scripts stay out of tokens, cookies, checkout and account |
-| `liquid/cart-uses-api` | error | the cart changes only through `Queek.cart` or `data-queek-action` |
-| `liquid/cart-change-loop` | warning | a `cart:change` handler does not call `cart.get()` |
-| `liquid/alternate-template-name` | error | `<type>.<suffix>.liquid` names, and the product fields on a product alternate |
-| `liquid/reserved-page-templates` | error | no `page.returns`, `page.shipping`, `page.privacy` or `page.terms` |
-| `liquid/page-kind-templates` | warning | a `page.about`, `page.contact`, `page.faq` or `page.landing` template styles every page of that kind |
-| `liquid/max-file-size` | error | a Liquid file stays under 256 KB (its schema not counted) |
-| `liquid/nesting-depth` | warning | control flow nested no deeper than 10 |
-| `liquid/complexity` | warning | branches and loops in a file add up to at most 120 |
-| `liquid/remote-asset` | warning | images, media and stylesheets come from the theme, not another host |
-| `liquid/img-width-and-height` | warning | a literal `<img>` has `width` and `height` |
-| `liquid/asset-size` | warning | scripts under 10 KB gzip each, CSS under 100 KB gzip in total |
-| `liquid/logical-properties` | warning | CSS uses logical properties so right-to-left languages mirror |
+| Rule | Level | Scope | What it checks |
+|---|---|---|---|
+| `liquid/syntax-error` | error | file | every file parses: tags and HTML elements balance, and tag arguments are ones the strict renderer can read |
+| `liquid/unsupported-tag-filter` | error | file | only tags and filters the renderer has |
+| `liquid/reserved-word` | error | file | no variable named `empty`, `blank`, `true`, `false`, `nil` or `null` |
+| `liquid/missing-snippet` | error | theme | `{% render %}` names a snippet that exists, as a quoted string |
+| `liquid/missing-asset` | error | theme | `\| asset_url` names a file that exists under `assets/` |
+| `liquid/schema-valid` | error, warning | theme | section `{% schema %}` blocks and `config/settings_schema.json` |
+| `liquid/file-name` | error | theme | section and template file names, and the required cart files |
+| `liquid/no-framework-section` | error | file | no section file for a block or variant Queek renders itself |
+| `liquid/layout-single-root` | error | theme | the layout is one root element with `theme-<slug>` around `{{ content_for_layout }}` |
+| `liquid/json-in-attribute` | error | file | `\| json` only where its quotes cannot break the markup |
+| `liquid/no-inline-script` | error | file | no inline script, handler, `srcdoc` or `javascript:` link |
+| `liquid/no-raw-text-in-foreign` | error | file | no raw-text element inside `<svg>`, `<math>` or `<noscript>` |
+| `liquid/reserved-attribute` | error | file | no `data-qk-*` attributes |
+| `liquid/island-known` | error, warning | file | every `{% island %}` names a real island and gives it what it reads |
+| `liquid/island-placement` | error | file | no island inside an element the HTML parser moves |
+| `liquid/announcement-class` | error | theme | the announcement bar keeps a class containing `announcement` |
+| `liquid/product-marker` | error | theme | every `products--*` section marks each product it draws |
+| `liquid/css-scoped` | error | theme | every CSS selector sits under `.theme-<slug>` |
+| `liquid/style-vars` | error | file | `{% style %}` only in the layout, only `--custom: value` rules on the theme root |
+| `liquid/no-core-flow-styles` | error | theme | no selector for checkout, sign-in or account markup |
+| `liquid/js-boundary` | error, warning | file | theme scripts stay out of tokens, cookies, checkout and account |
+| `liquid/cart-uses-api` | error | theme | the cart changes only through `Queek.cart` or `data-queek-action` |
+| `liquid/cart-change-loop` | warning | file | a `cart:change` handler does not call `cart.get()` |
+| `liquid/alternate-template-name` | error | theme | `<type>.<suffix>.liquid` names, and the product fields on a product alternate |
+| `liquid/reserved-page-templates` | error | file | no `page.returns`, `page.shipping`, `page.privacy` or `page.terms` |
+| `liquid/page-kind-templates` | warning | file | a `page.about`, `page.contact`, `page.faq` or `page.landing` template styles every page of that kind |
+| `liquid/max-file-size` | error | file | a Liquid file stays under 256 KB (its schema not counted) |
+| `liquid/nesting-depth` | warning | file | control flow nested no deeper than 10 |
+| `liquid/complexity` | warning | file | branches and loops in a file add up to at most 120 |
+| `liquid/remote-asset` | warning | file | images, media and stylesheets come from the theme, not another host |
+| `liquid/img-width-and-height` | warning | file | a literal `<img>` has `width` and `height` |
+| `liquid/asset-size` | warning | theme | scripts under 10 KB gzip each, CSS under 100 KB gzip in total |
+| `liquid/logical-properties` | warning | theme | CSS uses logical properties so right-to-left languages mirror |
+
+**Scope.** Every rule declares what its findings are a function of. A `file` rule reads one file: its findings for a file are a function of that file's bytes, its path and the check's inputs (the theme's slug, how a file is named in a finding), so they are the same until that file changes. A `theme` rule reads the whole tree (a name that must exist, a render graph, a total) and runs again on every check. A rule that does not say is run as `theme`; a test fails one that is not declared. The incremental check below relies on this.
 
 The renderer is Liquid 5.14 in strict mode with `include` removed, plus the `schema` and `island` tags and these filters on top of the standard ones: `asset_url`, `benefit_icon`, `handle`, `handleize`, `h`, `image_tag`, `image_url`, `inline_markdown`, `json`, `link_to`, `markdown`, `money`, `money_with_currency`, `money_without_currency`, `placeholder_svg_tag`, `strip_markdown`, `t`, `video_embed_url`. The lists the rules use are in `src/liquid/registry.ts`.
 
@@ -253,6 +255,24 @@ const accepted = rejects(findings).length === 0;
 `checkUploadedTheme` checks a theme from its files with **none of its code executed**: no `theme.config.ts`, `manifest.ts`, `liquid.ts`, package or kit module is imported, so code in an upload cannot patch a built-in a rule relies on. The theme describes itself in `theme.config.json`, the JSON twin of `theme.config.ts` (`{ "name": "…", "slug": "…", "version": "1.0.0", … }`), and its theme-level manifest is `config/settings_schema.json`. An upload is always an outside theme: a `firstParty` option is ignored, so it ships no browser script until Queek's locked shopper pages are live.
 
 It runs `upload/files`, every `liquid/*` rule and the locale rules that read only JSON (`UPLOAD_RULES`). When the tree is unsafe to read (a link, a special file, a file or a total past the limits) only `upload/files` runs, so no rule ever opens a file through a link. It reads untrusted files: run it in a process of its own with no secrets and no network.
+
+### Incremental check
+
+```ts
+import { checkUploadedFiles, createCheckMemo } from '@usequeek/theme-check';
+
+const memo = createCheckMemo();
+await checkUploadedFiles('upload', [], memo);                          // a fresh memo is a cold check, and fills it
+await checkUploadedFiles('upload', ['sections/hero--a.liquid'], memo); // after one save
+```
+
+`checkUploadedFiles(dir, changed, memo, options)` returns what `checkUploadedTheme` returns, in the same order, from less work. `file` rules run only on the paths in `changed` (and on any file the memo holds no findings for); the findings of every other file come from the memo, keyed by the sha256 of the file. Every `theme` rule runs again over the whole tree, reading parse trees from `memo.parsed`, so a run parses only the files that changed. `changed` lists the paths added, edited or deleted since the run that last filled the memo; a file that is not listed is trusted to be what it was.
+
+The result adds `fileRuns` (`{ made, reused }`). The memo is plain data (`inputs`, `shas`, `files`) except `parsed`, which holds parse trees in memory: store the rest, leave `parsed` out. A memo is valid only for the version of the package that filled it, and it empties itself when the check's inputs change (the theme's slug, how a file is named in a finding).
+
+A test holds the two checks equal on every Queek theme and a set of single-file edits (`test/incremental-parity.test.ts`).
+
+No rule reads the bytes of an image or a font, only its name and size (`BINARY_ASSET` lists the extensions): a tree that keeps those files as zeros of the same size checks the same. The one exception is a file a `<link rel="stylesheet">` names, which `liquid/css-scoped` reads as CSS.
 
 ### `upload/files`
 

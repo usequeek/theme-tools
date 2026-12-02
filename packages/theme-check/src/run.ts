@@ -5,7 +5,7 @@ import { LIQUID_RULES } from './rules/liquid.js';
 import { localeFileParityRule, localeKeyNamingRule } from './rules/locale-strings.js';
 import { STATIC_RULES } from './rules/static.js';
 import { uploadFilesRule, uploadProblems } from './rules/upload.js';
-import type { CheckEnv, Finding, Rule, ThemeContext } from './types.js';
+import type { CheckEnv, Finding, Rule, RuleScope, ThemeContext } from './types.js';
 import { bundledVocabularyView, vocabularyViewOf } from './utils/business-vocabulary.js';
 import type { BusinessVocabularyData, VocabularySource } from './vocabulary.js';
 
@@ -81,14 +81,26 @@ export type UploadCheckOptions = Omit<CheckOptions, 'env'> & { env?: Partial<Omi
  * reads untrusted files.
  */
 export async function checkUploadedTheme(themeDir: string, options: UploadCheckOptions = {}): Promise<CheckResult> {
+  const { context, rules } = uploadCheck(themeDir, options);
+  return runRules(context, rules, options);
+}
+
+/** The context of an uploaded theme, and the rules it is checked against: only `upload/files` when the tree is unsafe to read. */
+export function uploadCheck(themeDir: string, options: UploadCheckOptions): { context: ThemeContext; rules: Rule[] } {
   const { firstParty: _ignored, ...env } = { ...(options.env as Partial<CheckEnv> | undefined) };
   const context = loadUploadContext(themeDir, env);
   markFirstParty(context, false);
   const unsafe = uploadProblems(context).some((problem) => problem.unsafe);
-  return runRules(context, unsafe ? [uploadFilesRule] : UPLOAD_RULES, options);
+  return { context, rules: unsafe ? [uploadFilesRule] : UPLOAD_RULES };
 }
 
-async function runRules(context: ThemeContext, all: Rule[], options: Omit<CheckOptions, 'env'>): Promise<CheckResult> {
+/** The findings of one rule on a context; `runRules` takes another to run some rules differently (the incremental check). */
+export type RuleRunner = (rule: Rule, context: ThemeContext) => Finding[] | Promise<Finding[]>;
+
+/** What a rule's findings are a function of. A rule that does not say is `theme`: it runs again on every check. */
+export const scopeOf = (rule: Rule): RuleScope => (rule.scope === 'file' && rule.file ? 'file' : 'theme');
+
+export async function runRules(context: ThemeContext, all: Rule[], options: Omit<CheckOptions, 'env'>, runner: RuleRunner = (rule, ctx) => rule.run(ctx)): Promise<CheckResult> {
   const view = options.vocabulary
     ? vocabularyViewOf(options.vocabulary.data)
     : bundledVocabularyView;
@@ -101,7 +113,7 @@ async function runRules(context: ThemeContext, all: Rule[], options: Omit<CheckO
   for (const rule of rules) {
     const started = Date.now();
     try {
-      findings.push(...(await rule.run(context)));
+      findings.push(...(await runner(rule, context)));
     } catch (error) {
       // A rule that throws is itself a failure signal — a theme whose module
       // graph will not load cannot be published, and silently skipping the
