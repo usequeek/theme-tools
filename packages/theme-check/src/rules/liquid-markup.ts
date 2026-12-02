@@ -717,13 +717,25 @@ export const imgWidthAndHeightRule = liquidFileRule('liquid/img-width-and-height
 });
 
 /**
- * A store photograph printed into a literal `<img>`: the output reads an image object (`product.featured_image`, `c.image`,
- * `image.sources.card.src`), runs `image_url`, or the address names one of the store's sized copies (`-card.webp`). A theme's
- * own files (`asset_url`) and the Smart Placeholder are not store photographs.
+ * A store photograph printed into a literal `<img>`, judged only on what cannot be anything else: an output that picks one of an
+ * Image's sources (`image.sources.card.src`, `source.src`), reads an image object's `.url` (`c.image.url`, `product.images[1].url`,
+ * `product.featured_image.url`) or runs `image_url`, or an address naming one of the store's sized copies (`-card.webp`). A setting
+ * holding a plain address (`section.settings.image`), a variable named `src` and a theme's own files are not judged.
  */
-const STORE_IMAGE_OUTPUT = /\{\{[^}]*(?:\|\s*image_url\b|\b(?:\w+_)?image\b|\.sources\.|\bsrc\b)[^}]*\}\}/;
+const STORE_IMAGE_OUTPUT = /\|\s*image_url\b|\.sources\b|\bsources\[|\bsource\.src\b|\b(?:\w+_)?images?(?:\[[^\]]*\])?\.url\b/;
 const SIZED_COPY = /-(?:thumb|card2x|card|w800|w1200|w1600|view)\.webp\b/;
-const IMAGE_ADDRESS_ATTRIBUTES = ['src', 'data-src'];
+const IMAGE_ADDRESS_ATTRIBUTES = new Set(['src', 'data-src']);
+
+/** Whether an attribute's value shows a store photograph: its Liquid outputs (not `{% raw %}` text) and its literal text. */
+function showsStorePhotograph(file: LiquidFile, value: unknown): boolean {
+  for (const part of (Array.isArray(value) ? value : []) as Node[]) {
+    if (part.type === 'TextNode' && SIZED_COPY.test(String(part.value))) return true;
+    if (part.type !== 'LiquidVariableOutput') continue;
+    const output = file.source.slice(part.position?.start ?? 0, part.position?.end ?? 0);
+    if (!/\|\s*asset_url\b/.test(output) && (STORE_IMAGE_OUTPUT.test(output) || SIZED_COPY.test(output))) return true;
+  }
+  return false;
+}
 
 export const imgSrcsetRule = liquidFileRule(
   'liquid/img-srcset',
@@ -733,11 +745,7 @@ export const imgSrcsetRule = liquidFileRule(
     walkFile(file, (node) => {
       if (!isElement(node) || elementName(node) !== 'img') return;
       const attributes = attributesOf(node);
-      const raw = (attribute: Node): string => file.source.slice(attribute.position?.start ?? 0, attribute.position?.end ?? 0);
-      const address = attributes.find((attribute) => IMAGE_ADDRESS_ATTRIBUTES.includes(attributeName(attribute) ?? ''));
-      if (!address) return;
-      const text = raw(address);
-      if (/\|\s*asset_url\b/.test(text) || !(STORE_IMAGE_OUTPUT.test(text) || SIZED_COPY.test(text))) return;
+      if (!attributes.some((attribute) => IMAGE_ADDRESS_ATTRIBUTES.has(attributeName(attribute) ?? '') && showsStorePhotograph(file, attribute.value))) return;
       const names = new Set(attributes.map(attributeName));
       const srcset = names.has('srcset') || names.has('data-srcset');
       const sizes = names.has('sizes') || names.has('data-sizes');
@@ -745,7 +753,34 @@ export const imgSrcsetRule = liquidFileRule(
       const missing = srcset ? '`sizes`' : sizes ? '`srcset`' : '`srcset` and `sizes`';
       findings.push(atNode(context, 'liquid/img-srcset', 'reject', file, node,
         `\`<img>\` shows a store photograph with no ${missing}, so every screen gets one fixed copy: soft on a sharp screen, heavy on a small one`,
-        "Draw it with `{{ image | image_tag: intent: 'card' }}`: it prints the Image's srcset and sizes. Name the intent for the box (`card`, `card2x`, `hero`, `section`), and pass `sizes:` when the box is not the intent's (a one-column phone grid is `(max-width: 560px) 100vw, …`). A hand-written `<img>` prints `image.sources.<intent>.srcset` and `.sizes` beside its `src`."));
+        "Draw it with `{{ image | image_tag: intent: 'card' }}`: it prints the Image's srcset and sizes. Name the intent for the box (`card`, `card2x`, `hero`; `section` for a photograph as wide as the screen), and pass `sizes:` when the box is not the intent's (a one-column phone grid is `(max-width: 560px) 100vw, …`). A hand-written `<img>` prints `image.sources.<intent>.srcset` and `.sizes` beside its `src`."));
+    });
+    return findings;
+  },
+);
+
+/** The widest `vw` a `sizes` string names (`(max-width: 860px) 122vw, 100vw` -> 122), or 0. */
+function widestViewport(sizes: string): number {
+  return Math.max(0, ...[...sizes.matchAll(/(\d+(?:\.\d+)?)vw/g)].map((match) => Number(match[1])));
+}
+
+export const fullBleedIntentRule = liquidFileRule(
+  'liquid/full-bleed-image-intent',
+  'an `image_tag` whose `sizes` reaches the full screen width uses `intent: \'section\'`, the one intent whose srcset ends at the original',
+  (context, file) => {
+    const findings: Finding[] = [];
+    walkFile(file, (node, ancestors) => {
+      if (node.type !== 'LiquidFilter' || node.name !== 'image_tag') return;
+      const named = new Map<string, Node>();
+      for (const arg of (node.args ?? []) as Node[]) if (arg.type === 'LiquidNamedArgument' && typeof arg.name === 'string') named.set(arg.name, arg.value as Node);
+      const sizes = named.get('sizes');
+      const intent = named.get('intent');
+      if (!sizes || sizes.type !== 'String' || widestViewport(String(sizes.value)) < 100) return;
+      if (intent && intent.type === 'String' && intent.value === 'section') return;
+      const said = intent && intent.type === 'String' ? `\`intent: '${intent.value}'\`` : intent ? 'an intent chosen in Liquid' : 'the default `card` intent';
+      findings.push(atNode(context, 'liquid/full-bleed-image-intent', 'warn', file, node,
+        `\`| image_tag\` draws a photograph at least as wide as the screen (\`sizes: '${String(sizes.value).slice(0, 60)}'\`) with ${said}, whose srcset stops at 1600 px: a 1440 px desktop at DPR 2 needs 2880`,
+        "Use `intent: 'section'`: its srcset runs w1200, w1600 and the original when that is wider. Keep the `sizes` that describes the crop.", ancestors));
     });
     return findings;
   },
@@ -813,5 +848,5 @@ export const LIQUID_MARKUP_RULES: Rule[] = [
   syntaxErrorRule, unsupportedTagFilterRule, reservedWordRule, missingSnippetRule, missingAssetRule,
   jsonInAttributeRule, noInlineScriptRule, noRawTextInForeignRule, reservedAttributeRule,
   islandKnownRule, islandPlacementRule, layoutSingleRootRule, announcementClassRule, productMarkerRule,
-  maxFileSizeRule, nestingDepthRule, complexityRule, remoteAssetRule, imgWidthAndHeightRule, imgSrcsetRule, styleVarsRule,
+  maxFileSizeRule, nestingDepthRule, complexityRule, remoteAssetRule, imgWidthAndHeightRule, imgSrcsetRule, fullBleedIntentRule, styleVarsRule,
 ];

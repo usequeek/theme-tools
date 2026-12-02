@@ -304,27 +304,53 @@ describe('remote assets and image dimensions (warnings)', () => {
 
 describe('liquid/img-srcset', () => {
   const rule = 'liquid/img-srcset';
-  it('rejects a store photograph printed as one fixed copy (the collection tile before carat 1.0.4 drew its card copy this way)', async () => {
-    const fixed = '<span class="ct-cats__media"><img src="{{ c.image.sources.card.src }}" alt="{{ c.title }}" width="800" height="800"></span>';
-    const copy = '<img src="/cdn/m/stores/1287/x/1000078518-card.webp" alt="" width="480" height="640">';
-    const url = '<img src="{{ product.featured_image | image_url: width: 600 }}" alt="" width="600" height="600">';
-    const lazy = '<img data-src="{{ image.sources.card.src }}" alt="" width="4" height="3">';
-    const noSizes = '<img src="{{ c.image.sources.card.src }}" srcset="{{ c.image.sources.card.srcset }}" alt="" width="4" height="3">';
-    for (const markup of [fixed, copy, url, lazy, noSizes]) {
-      const found = await check({ 'snippets/tile.liquid': markup }, rule);
-      expect(errors(found), markup).toHaveLength(1);
-    }
-    expect(errors(await check({ 'snippets/tile.liquid': noSizes }, rule))[0].found).toContain('no `sizes`');
+  it('rejects a store photograph printed as one fixed copy (a collection tile drawing its card copy this way)', async () => {
+    const markups = [
+      '<span class="ct-cats__media"><img src="{{ c.image.sources.card.src }}" alt="{{ c.title }}" width="800" height="800"></span>',
+      '<img src="/cdn/m/stores/1287/x/1000078518-card.webp" alt="" width="480" height="640">',
+      '<img src="{{ product.featured_image | image_url: width: 600 }}" alt="" width="600" height="600">',
+      '<img src="{{ c.image.url }}" alt="" width="4" height="3">',
+      '<img src="{{ product.images[1].url }}" alt="" width="4" height="3">',
+      '<img data-src="{{ image.sources.card.src }}" alt="" width="4" height="3">',
+      // a lazy loader: the placeholder is the theme's own file, the photograph waits in data-src
+      '<img src="{{ \'blank.gif\' | asset_url }}" data-src="{{ product.featured_image | image_url }}" alt="" width="4" height="3">',
+      '<img src="{{ c.image.sources.card.src }}" srcset="{{ c.image.sources.card.srcset }}" alt="" width="4" height="3">',
+    ];
+    for (const markup of markups) expect(errors(await check({ 'snippets/tile.liquid': markup }, rule)), markup).toHaveLength(1);
+    expect(errors(await check({ 'snippets/tile.liquid': markups[7] }, rule))[0].found).toContain('no `sizes`');
   });
-  it('passes the fixed tile (image_tag with its sizes), a hand-written img with srcset and sizes, theme assets and plain addresses', async () => {
+  it('passes image_tag with its sizes, a hand-written img with srcset and sizes, a plain-address setting, a src variable, theme files and raw text', async () => {
     const markups = [
       "<span class=\"ct-cats__media\">{{ image | image_tag: intent: 'card2x', sizes: tile_sizes, alt: title, width: 800, height: 800 }}</span>",
       '<img src="{{ c.image.sources.card.src }}" srcset="{{ c.image.sources.card.srcset }}" sizes="{{ c.image.sources.card.sizes }}" alt="" width="4" height="3">',
-      '<img class="x" alt="" width="4" height="3" data-src="{{ source.src }}" data-srcset="{{ source.srcset }}" data-sizes="{{ source.sizes }}">',
+      '<img class="x" alt="" width="4" height="3" data-src="{{ source.src }}"{% if source.srcset %} data-srcset="{{ source.srcset }}" data-sizes="{{ source.sizes }}"{% endif %}>',
+      '<img src="{{ section.settings.image }}" alt="" width="4" height="3">',
+      '<img src="{{ src }}" alt="" width="4" height="3">',
       '<img src="{{ \'logo.svg\' | asset_url }}" alt="" width="4" height="3">',
-      '<img src="{{ a }}" alt="" width="4" height="3">',
+      '{% raw %}<img src="{{ item.image.url }}" alt="" width="4" height="3">{% endraw %}',
     ];
     for (const markup of markups) expect(await check({ 'snippets/tile.liquid': markup }, rule), markup).toEqual([]);
+  });
+});
+
+describe('liquid/full-bleed-image-intent', () => {
+  const rule = 'liquid/full-bleed-image-intent';
+  it('warns when a photograph as wide as the screen is drawn with an intent whose srcset stops at 1600 px (the carat slideshow before 1.0.4)', async () => {
+    for (const markup of [
+      "{{ slide.image | image_tag: intent: 'hero', sizes: '(max-width: 860px) 110vh, 100vw', alt: '' }}",
+      "{{ banner | image_tag: sizes: '(max-width: 860px) 122vw, 100vw' }}",
+    ]) {
+      const found = await check({ 'snippets/hero.liquid': markup }, rule);
+      expect(warnings(found), markup).toHaveLength(1);
+      expect(errors(found)).toEqual([]);
+    }
+  });
+  it('passes the section intent, a box narrower than the screen and a sizes chosen in Liquid', async () => {
+    for (const markup of [
+      "{{ slide.image | image_tag: intent: 'section', sizes: '100vw' }}",
+      "{{ c.image | image_tag: intent: 'card2x', sizes: '(max-width: 560px) calc(100vw - 32px), 50vw' }}",
+      "{{ c.image | image_tag: intent: 'hero', sizes: tile_sizes }}",
+    ]) expect(await check({ 'snippets/hero.liquid': markup }, rule), markup).toEqual([]);
   });
 });
 

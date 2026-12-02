@@ -167,7 +167,7 @@ describe('warningRuleIds and renderInitConfig', () => {
 
   it('names the liquid rules that can warn, each a real rule, and no reject-only one', () => {
     expect([...LIQUID_WARNING_RULE_IDS].sort()).toEqual([
-      'liquid/asset-size', 'liquid/cart-change-loop', 'liquid/complexity', 'liquid/img-width-and-height', 'liquid/island-known', 'liquid/js-boundary',
+      'liquid/asset-size', 'liquid/cart-change-loop', 'liquid/complexity', 'liquid/full-bleed-image-intent', 'liquid/img-width-and-height', 'liquid/island-known', 'liquid/js-boundary',
       'liquid/logical-properties', 'liquid/nesting-depth', 'liquid/page-kind-templates', 'liquid/remote-asset', 'liquid/schema-valid',
     ]);
     const ids = new Set(RULES.map((rule) => rule.id));

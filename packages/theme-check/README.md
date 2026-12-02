@@ -102,7 +102,8 @@ Liquid files are read with an MIT-licensed Liquid and HTML parser, in strict mod
 | `liquid/complexity` | warning | file | branches and loops in a file add up to at most 120 |
 | `liquid/remote-asset` | warning | file | images, media and stylesheets come from the theme, not another host |
 | `liquid/img-width-and-height` | warning | file | a literal `<img>` has `width` and `height` |
-| `liquid/img-srcset` | error | file | a store photograph is drawn with `| image_tag`, or its `<img>` carries `srcset` and `sizes` |
+| `liquid/img-srcset` | error | file | a store photograph is drawn with `\| image_tag`, or its `<img>` carries `srcset` and `sizes` |
+| `liquid/full-bleed-image-intent` | warning | file | an `image_tag` whose `sizes` reaches the screen width uses `intent: 'section'` |
 | `liquid/asset-size` | warning | theme | scripts under 10 KB gzip each, CSS under 100 KB gzip in total |
 | `liquid/logical-properties` | warning | theme | CSS uses logical properties so right-to-left languages mirror |
 
@@ -238,7 +239,11 @@ A warning for a literal `<img>` without `width` and `height`, which makes the pa
 
 ### `liquid/img-srcset`
 
-An error for a literal `<img>` (or a lazy one's `data-src`) showing a store photograph (an output that reads an image object, `image.sources.<intent>.src` or `| image_url`, or an address naming a sized copy such as `-card.webp`) without both `srcset` and `sizes` (`data-srcset`/`data-sizes` count). One fixed copy is soft on a sharp screen and heavy on a small one. Draw it with `{{ image | image_tag: intent: 'card' }}`, naming the intent for the box, and pass `sizes:` when the box is not the intent's: the kit's `card` sizes assume a two-column phone grid, so a one-column tile needs its own. A theme's own files (`| asset_url`) are not checked.
+An error for a literal `<img>` (or a lazy one's `data-src`) showing a store photograph without both `srcset` and `sizes` (`data-srcset`/`data-sizes` count). A store photograph is an output that picks one of an Image's sources (`image.sources.card.src`), reads an image's `.url` (`c.image.url`, `product.images[1].url`) or runs `| image_url`, or an address naming a sized copy such as `-card.webp`; a setting holding a plain address and the theme's own files (`| asset_url`) are not judged. One fixed copy is soft on a sharp screen and heavy on a small one. Draw it with `{{ image | image_tag: intent: 'card' }}`, naming the intent for the box, and pass `sizes:` when the box is not the intent's: the kit's `card` sizes assume a two-column phone grid, so a one-column tile needs its own.
+
+### `liquid/full-bleed-image-intent`
+
+A warning for an `image_tag` whose literal `sizes` names 100vw or more (a slideshow, a banner, a cropped hero) with an intent other than `section`. Every other intent's srcset stops at 1600 px, and a 1440 px desktop at DPR 2 draws 2880; `section` runs w1200, w1600 and the original when that is wider.
 
 ### `liquid/asset-size`
 
