@@ -199,3 +199,37 @@ export function isOwnedImageRef(ref: string): boolean {
 export function foreignImageRefs(node: unknown): string[] {
   return [...new Set(collectImageRefs(node).filter((ref) => !isOwnedImageRef(ref)))];
 }
+
+interface DemoPage {
+  slug?: string;
+  content?: Array<{ type?: unknown; variant?: unknown } | null>;
+}
+
+/** A demo store's pages, whether `pages` is a list (each with a slug) or a map keyed by slug. */
+function demoPages(demo: unknown): DemoPage[] {
+  const pages = (demo as { pages?: unknown } | null)?.pages;
+  if (Array.isArray(pages)) return pages.filter((page): page is DemoPage => !!page && typeof page === 'object');
+  if (pages && typeof pages === 'object') return Object.values(pages).filter((page): page is DemoPage => !!page && typeof page === 'object');
+  return [];
+}
+
+/**
+ * The art each variant was designed around, keyed `{type}/{variant}` and ordered as the section declares it, so a
+ * store builder fills a section with the theme's own photography. A variant used more than once keeps its richest
+ * instance (the one that shows what the variant can hold); a section with no variant keys as `default`. Undefined when
+ * the store has no art. This is the registry's `variant_images`.
+ */
+export function variantImagesOf(demo: unknown): Record<string, string[]> | undefined {
+  const images = new Map<string, string[]>();
+  for (const page of demoPages(demo)) {
+    for (const section of Array.isArray(page.content) ? page.content : []) {
+      if (!section || typeof section.type !== 'string') continue;
+      const urls = collectImageRefs(section);
+      if (urls.length === 0) continue;
+      const key = `${section.type}/${section.variant ?? 'default'}`;
+      const current = images.get(key);
+      if (!current || urls.length > current.length) images.set(key, urls);
+    }
+  }
+  return images.size > 0 ? Object.fromEntries(images) : undefined;
+}

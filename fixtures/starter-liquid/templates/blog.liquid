@@ -1,0 +1,19 @@
+{%- comment -%} The journal: a card for each article of this page, then the pager. {%- endcomment -%}
+<div class="bare-wrap bare-blog">
+  <h1 class="bare-title">{{ 'blog.title' | t }}</h1>
+  {% island 'blog-category-filter', variant: 'tabs' %}
+  {%- if blog.articles.size == 0 -%}
+  <p class="bare-empty">{{ 'blog.empty' | t }}</p>
+  {%- else -%}
+  <div class="bare-grid">
+    {%- for article in blog.articles -%}
+    <a href="{{ article.url }}" class="bare-card">
+      {{ article.cover_image | image_tag: intent: 'card', alt: article.title, class: 'bare-card__image', label: article.title, width: 800, height: 500, variant: 'card' }}
+      <h2 class="bare-card__title">{{ article.title }}</h2>
+      {%- if article.excerpt != blank -%}<p class="bare-card__text">{{ article.excerpt }}</p>{%- endif -%}
+    </a>
+    {%- endfor -%}
+  </div>
+  {%- endif -%}
+  {%- if blog.pagination -%}{% island 'blog-pagination' %}{%- endif -%}
+</div>

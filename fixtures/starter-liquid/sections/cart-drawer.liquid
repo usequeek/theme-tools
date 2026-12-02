@@ -1,0 +1,33 @@
+{%- comment -%}
+  The cart drawer's contents: the lines with their price, the subtotal and the way to checkout. The runtime fills this into the drawer aside
+  after the page loads and after every cart change (`"cart": true`). Every amount is the server's cart: what the drawer shows is what checkout charges.
+{%- endcomment -%}
+<header class="bare-drawer__head">
+  <strong>{{ 'cart.title' | t }}</strong>
+  <button type="button" class="bare-icon-button" aria-label="{{ 'cart.close' | t }}" data-queek-action="close">{% render 'icon', name: 'close' %}</button>
+</header>
+{%- if cart.items.size == 0 -%}
+<p class="bare-empty">{{ 'cart.empty' | t }}</p>
+{%- else -%}
+<ul class="bare-lines">
+  {%- for item in cart.items -%}
+  <li class="bare-line" data-line="{{ item.key }}">
+    {{ item.image | image_tag: intent: 'thumb', sizes: '72px', alt: item.title, class: 'bare-line__image', label: item.title, width: 160, height: 160, variant: 'square' }}
+    <div class="bare-line__info">
+      <p class="bare-line__title">{{ item.title }}</p>
+      {%- if item.variant_title != blank -%}<p class="bare-muted">{{ item.variant_title }}</p>{%- endif -%}
+      <p class="bare-muted">{{ item.quantity }} × {{ item.price | money }}</p>
+    </div>
+    <strong>{{ item.line_price | money }}</strong>
+  </li>
+  {%- endfor -%}
+</ul>
+<footer class="bare-drawer__foot">
+  <p class="bare-total"><span>{{ 'cart.subtotal' | t }}</span><strong>{{ cart.total_price | money }}</strong></p>
+  <a href="{{ routes.checkout_url }}" class="bare-button">{{ 'cart.checkout' | t }}</a>
+  <a href="{{ routes.cart_url }}" class="bare-button bare-button--quiet">{{ 'cart.view' | t }}</a>
+</footer>
+{%- endif -%}
+{% schema %}
+{ "name": "Cart drawer", "cart": true, "settings": [] }
+{% endschema %}

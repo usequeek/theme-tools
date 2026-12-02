@@ -1,0 +1,10 @@
+{%- comment -%} A page the store wrote: its title, then its sections. {%- endcomment -%}
+<div class="bare-page">
+  {%- if page.show_title -%}
+  <header class="bare-wrap bare-page__head">
+    <h1 class="bare-title">{{ page.title }}</h1>
+    {%- if page.excerpt != blank -%}<p class="bare-lead">{{ page.excerpt }}</p>{%- endif -%}
+  </header>
+  {%- endif -%}
+  {% island 'page-blocks' %}
+</div>

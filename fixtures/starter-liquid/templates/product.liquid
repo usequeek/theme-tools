@@ -1,0 +1,27 @@
+{%- comment -%}
+  One product: the photographs beside the purchase column. Queek owns the choices and the cart write, so the variant picker, the add button, the
+  product's own fields and the apps a store installed are islands; the price and the photograph follow the chosen variant through data-queek-*.
+{%- endcomment -%}
+{%- assign shown = product.selected_or_first_available_variant | default: product -%}
+<article class="bare-wrap bare-product" data-product="{{ product.p_id }}">
+  <div class="bare-product__media">
+    {%- for frame in product.media_frames limit: 6 -%}
+    {%- if frame.type != 'video' -%}{{ frame.image | image_tag: intent: 'hero', sizes: '(min-width: 900px) 50vw, 100vw', alt: frame.alt, class: 'bare-product__image', label: product.title, width: 1000, height: 1250, variant: 'photo' }}{%- endif -%}
+    {%- else -%}
+    {{ product.featured_image | image_tag: intent: 'hero', alt: product.title, class: 'bare-product__image', label: product.title, width: 1000, height: 1250, variant: 'photo' }}
+    {%- endfor -%}
+  </div>
+  <div class="bare-product__info">
+    <h1 class="bare-title">{{ product.title }}</h1>
+    <p class="bare-price">
+      <span data-queek-price data-product="{{ product.p_id }}">{{ shown.price | money }}</span>
+      {%- if shown.compare_at_price.amount > shown.price.amount -%}<del data-queek-compare-price data-product="{{ product.p_id }}">{{ shown.compare_at_price | money }}</del>{%- endif -%}
+    </p>
+    {%- if product.excerpt != blank -%}<p class="bare-lead">{{ product.excerpt | strip_markdown }}</p>{%- endif -%}
+    {%- if product.options.size > 0 -%}{% island 'variant-picker', product: product.p_id %}{%- endif -%}
+    {% island 'add-to-cart', product: product.p_id %}
+    {%- if product.description != blank -%}<div class="bare-prose">{{ product.description | markdown }}</div>{%- endif -%}
+    {% island 'product-metafields', product: product.p_id %}
+    {% island 'app-blocks', target: 'product', product: product.p_id %}
+  </div>
+</article>

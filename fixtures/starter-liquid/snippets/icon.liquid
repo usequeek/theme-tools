@@ -1,0 +1,9 @@
+{%- comment -%} One line icon, 24 by 24, in the text colour. Param: name (search, cart, user, close). {%- endcomment -%}
+<svg class="bare-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+  {%- case name -%}
+    {%- when 'search' -%}<circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
+    {%- when 'cart' -%}<path d="M5 7h14l-1.2 11.2a1 1 0 0 1-1 .8H7.2a1 1 0 0 1-1-.8L5 7Z" /><path d="M9 7a3 3 0 0 1 6 0" />
+    {%- when 'user' -%}<circle cx="12" cy="8" r="4" /><path d="M4 20a8 8 0 0 1 16 0" />
+    {%- when 'close' -%}<path d="M6 6l12 12M18 6 6 18" />
+  {%- endcase -%}
+</svg>

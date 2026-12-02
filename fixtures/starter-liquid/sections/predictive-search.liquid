@@ -1,0 +1,19 @@
+{%- comment -%}
+  The finder's results: the products, collections and categories that match what the shopper typed (or the popular ones when nothing is typed),
+  and a last row that searches the whole shop. The runtime fetches this as the shopper types (200 ms) and fills it into the finder.
+{%- endcomment -%}
+{%- assign typed = search.terms -%}
+<p class="bare-muted">{% if typed != blank %}{{ 'search.results' | t }}{% else %}{{ 'search.popular' | t }}{% endif %}</p>
+<div class="bare-results">
+  {%- for product in search.results.products -%}
+  <a href="{{ product.url }}" class="bare-result">
+    {{ product.featured_image | image_tag: intent: 'thumb', sizes: '64px', alt: product.title, class: 'bare-result__image', label: product.title, width: 120, height: 120, variant: 'square' }}
+    <span>{{ product.title }}<br><span class="bare-muted">{{ product.price | money }}</span></span>
+  </a>
+  {%- endfor -%}
+  {%- for collection in search.results.collections -%}<a href="{{ collection.url }}" class="bare-result"><span>{{ collection.title | strip_markdown }}</span></a>{%- endfor -%}
+  {%- if typed != blank -%}<a href="{{ routes.shop_url }}?q={{ typed | url_encode }}" class="bare-result"><span>{{ 'search.all' | t: query: typed }}</span></a>{%- endif -%}
+</div>
+{% schema %}
+{ "name": "Predictive search", "settings": [] }
+{% endschema %}

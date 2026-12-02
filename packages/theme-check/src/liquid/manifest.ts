@@ -6,11 +6,16 @@
  * optional templates and the sections filled with the shopper's cart.
  *
  * Pure file reads (no TS execution, no renderer): the registry generator, the parity test and the storefront build use it,
- * and the G8 check service builds an uploaded theme's registry entry with it (one generator: moved here from the
- * storefront's `scripts/liquid-theme-manifest.ts`, which imports it from this package once it is released).
+ * and the G8 check service builds an uploaded theme's registry entry with it (the one reader: the storefront imports it
+ * from this package).
+ *
+ * The keys the backend keeps on the theme's own row (tags, rank, categories, preview, variant_images) are emitted too
+ * (`./row.ts`), read from the theme's own files, so a version carries everything its row needs.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { VocabularyView } from '../utils/business-vocabulary.js';
+import { readThemeConfig, themeRowKeys, type ThemeRowConfig } from './row.js';
 
 export interface LiquidSchemaSetting {
   id: string;
@@ -73,12 +78,19 @@ export function isLiquidTheme(themeDir: string): boolean {
   return existsSync(join(themeDir, 'sections')) && existsSync(join(themeDir, 'layout', 'theme.liquid'));
 }
 
+export interface LiquidReadOptions {
+  /** The theme config, when the folder holds `theme.config.ts` and no JSON twin (Queek's own repo themes). Default: `theme.config.json`. */
+  config?: ThemeRowConfig | null;
+  /** The business vocabulary the categories are derived from. Default: the bundled snapshot. */
+  vocabulary?: VocabularyView;
+}
+
 /**
  * The manifest of a Liquid theme. Scopes and variants keep the order `theme_info` declares (`scope_order`,
  * `variant_order`: the registry and the editor list them in that order), then any others alphabetically. Core variants
  * (`core_variants`) sit in their scope like any other.
  */
-export function readLiquidTheme(themeDir: string, slug: string): LiquidThemeFiles {
+export function readLiquidTheme(themeDir: string, slug: string, options: LiquidReadOptions = {}): LiquidThemeFiles {
   const settings = JSON.parse(readFileSync(join(themeDir, 'config', 'settings_schema.json'), 'utf8')) as Array<Record<string, unknown>>;
   const info = settings.find((entry) => entry.name === 'theme_info') ?? {};
   const core = (settings.find((entry) => entry.name === 'core_variants') ?? {}) as Record<string, unknown>;
@@ -101,6 +113,7 @@ export function readLiquidTheme(themeDir: string, slug: string): LiquidThemeFile
     if (!schema) throw new Error(`${slug}: sections/${file} has no {% schema %} (a variant section needs one, §1a.3)`);
     (variants[match[1]] ??= []).push(variantOf(match[2], schema));
   }
+  const config = options.config === undefined ? readThemeConfig(themeDir) : options.config;
   const rank = (list: string[], key: string): number => (list.includes(key) ? list.indexOf(key) : list.length);
   for (const [scope, list] of Object.entries(variants)) {
     const wanted = variantOrder[scope] ?? [];
@@ -123,6 +136,7 @@ export function readLiquidTheme(themeDir: string, slug: string): LiquidThemeFile
     ...(info.market_switcher ? { marketSwitcher: info.market_switcher } : {}),
     ...(info.images ? { images: info.images } : {}),
     ...(info.tokens ? { tokens: info.tokens } : {}),
+    ...(config ? themeRowKeys(themeDir, slug, config, options.vocabulary) : {}),
   };
   return { slug, manifest, templates, cartSections: cartSections.sort() };
 }

@@ -1,0 +1,26 @@
+{%- comment -%}
+  The cart drawer and the search finder (contract: overlays). The runtime opens and closes each `data-queek-overlay` container (hidden, focus
+  trap, Escape, scroll lock) and fills the section named by `data-queek-section` into it: the drawer after every cart change, the finder's
+  results as the shopper types. A veil never contains the panel it closes: it is the panel's sibling.
+{%- endcomment -%}
+<div data-queek-overlay="cart" hidden aria-hidden="true">
+  <div class="bare-veil" data-queek-action="close" aria-hidden="true"></div>
+  <aside class="bare-drawer" aria-label="{{ 'cart.title' | t }}" data-queek-section="cart-drawer">
+    <header class="bare-drawer__head">
+      <strong>{{ 'cart.title' | t }}</strong>
+      <button type="button" class="bare-icon-button" aria-label="{{ 'cart.close' | t }}" data-queek-action="close">{% render 'icon', name: 'close' %}</button>
+    </header>
+    <p class="bare-empty">{{ 'cart.empty' | t }}</p>
+  </aside>
+</div>
+<div data-queek-overlay="search" hidden aria-hidden="true">
+  <div class="bare-finder" role="dialog" aria-label="{{ 'search.label' | t }}">
+    <div class="bare-wrap">
+      <form class="bare-finder__bar" method="get" action="{{ routes.shop_url }}" role="search">
+        <input type="search" name="q" autocomplete="off" placeholder="{{ 'search.placeholder' | t }}" aria-label="{{ 'search.label' | t }}">
+        <button type="button" class="bare-icon-button" aria-label="{{ 'search.close' | t }}" data-queek-action="close">{% render 'icon', name: 'close' %}</button>
+      </form>
+      <div data-queek-section="predictive-search"></div>
+    </div>
+  </div>
+</div>

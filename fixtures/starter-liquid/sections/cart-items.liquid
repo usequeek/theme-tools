@@ -1,0 +1,28 @@
+{%- comment -%}
+  The cart page's lines and summary, filled with the shopper's own cart after the page loads (`"cart": true`): the server cannot know which
+  cart a shopper holds, so the frame (templates/cart.liquid) is drawn first. Every amount is the server's cart.
+{%- endcomment -%}
+<h1 class="bare-title">{{ 'cart.title' | t }}</h1>
+{%- if cart.items.size == 0 -%}
+<p class="bare-empty">{{ 'cart.empty' | t }}</p>
+<a href="{{ routes.shop_url }}" class="bare-button bare-button--quiet">{{ 'cart.browse' | t }}</a>
+{%- else -%}
+<ul class="bare-lines">
+  {%- for item in cart.items -%}
+  <li class="bare-line" data-line="{{ item.key }}">
+    {{ item.image | image_tag: intent: 'thumb', sizes: '96px', alt: item.title, class: 'bare-line__image', label: item.title, width: 160, height: 160, variant: 'square' }}
+    <div class="bare-line__info">
+      <p class="bare-line__title">{{ item.title }}</p>
+      {%- if item.variant_title != blank -%}<p class="bare-muted">{{ item.variant_title }}</p>{%- endif -%}
+      <p class="bare-muted">{{ item.quantity }} × {{ item.price | money }}</p>
+    </div>
+    <strong>{{ item.line_price | money }}</strong>
+  </li>
+  {%- endfor -%}
+</ul>
+<p class="bare-total"><span>{{ 'cart.subtotal' | t }}</span><strong>{{ cart.total_price | money }}</strong></p>
+<a href="{{ routes.checkout_url }}" class="bare-button">{{ 'cart.checkout' | t }}</a>
+{%- endif -%}
+{% schema %}
+{ "name": "Cart items", "cart": true, "settings": [] }
+{% endschema %}

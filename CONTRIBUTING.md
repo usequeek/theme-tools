@@ -37,7 +37,8 @@ This is a pnpm workspaces monorepo (`pnpm-workspace.yaml` → `packages/*`).
 | `packages/theme-check` | `@usequeek/theme-check` | Theme validator library (the check rules live here) |
 | `packages/create-theme` | `@usequeek/create-theme` | Scaffolder, run via `npm create @usequeek/theme` |
 | `packages/cli/preview` | — | The preview app `queek theme dev` serves (TypeScript source, compiled to `templates/preview` as plain JavaScript by `pnpm build`) |
-| `fixtures/starter` | — | A theme project as a developer has it (the Queek skeleton theme), used by the tests |
+| `fixtures/starter-liquid` | — | The Liquid starter as a developer has it (the skeleton theme at the project root, synced from the storefront's `themes/_bare`), used by the scaffold tests |
+| `fixtures/starter` | — | The frozen React skeleton project the React-theme tests (`check`, `add`, `dev`) still use; no longer synced |
 | `scripts/e2e.mjs` | — | End-to-end test: packs the packages, installs them into a fresh project outside the repo, runs `check`, `package` and `dev` |
 | `.changeset/` | — | Changesets config and pending version bumps |
 

@@ -21,10 +21,12 @@ export {
   readSectionSchema,
   fieldsOf,
   variantOf,
+  type LiquidReadOptions,
   type LiquidSchemaSetting,
   type LiquidSectionSchema,
   type LiquidThemeFiles,
 } from './liquid/manifest.js';
+export { readThemeConfig, themeRowKeys, type ThemeRowConfig, type ThemeRowKeys } from './liquid/row.js';
 export { UPLOAD_CONFIG_FILE, UPLOAD_ROOT_FILES, UPLOAD_FOLDERS, UPLOAD_MAX_FILES, UPLOAD_MAX_FILE_BYTES, UPLOAD_MAX_TOTAL_BYTES } from './liquid/registry.js';
 export { formatJson, formatGithubActions, formatStylish, summarize, levelOf, fileOf, jsonReport, type JsonFinding, type JsonReport, type Level, type Summary } from './format.js';
 export {
@@ -34,8 +36,9 @@ export {
 } from './config.js';
 export { editDistance, closestRuleId } from './utils/closest-id.js';
 export type { CheckEnv, FileScope, Finding, Rule, RuleScope, Severity, ThemeContext, DemoStore, DeclaredDemo } from './types.js';
-export { BUSINESS_KEYS, SERVICE_SLUGS, CATALOGUE, SUBCATEGORIES, ROOT_SERVICE, BUNDLED_VERSION, bundledVocabularyView, vocabularyViewOf, isBusinessKey, businessRoot, type VocabularyView } from './utils/business-vocabulary.js';
+export { BUSINESS_KEYS, SERVICE_SLUGS, CATALOGUE, SUBCATEGORIES, ROOT_SERVICE, BUNDLED_VERSION, bundledVocabularyView, vocabularyViewOf, isBusinessKey, businessRoot, rootService, servicesServedBy, type VocabularyView } from './utils/business-vocabulary.js';
 export { TEMPLATE_COPY_PLACES, TEMPLATE_COPY_CLAIMS, TEMPLATE_COPY_SCHEDULES, copyViolations, isTestimonialSection, storeNameForms, type CopyScope } from './utils/template-copy.js';
+export { variantImagesOf } from './utils/theme-demo-images.js';
 export { PRIMARY_DEMO_ID, DEMO_ID_FORMAT, demoFilesOf } from './utils/theme-demos.js';
 // Theme → template → design: the resolver the registry, the
 // preview and these rules share. Also published alone as `@usequeek/theme-check/designs`.

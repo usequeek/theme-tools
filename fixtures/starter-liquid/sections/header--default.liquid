@@ -1,0 +1,38 @@
+{%- comment -%}
+  The header: the store's logo or name, its menu, and the search, account and cart buttons. The three buttons are runtime actions; the cart
+  count is the runtime's (`data-queek-bind="cart-count"`). The overlays sit inside the header so every page has them.
+{%- endcomment -%}
+{%- assign items = linklists.header.links -%}
+<header class="bare-header">
+  <div class="bare-wrap bare-header__row">
+    <a href="{{ routes.root_url }}" class="bare-header__brand">
+      {%- if shop.logo -%}{{ shop.logo | image_tag: intent: 'thumb', alt: shop.name, class: 'bare-header__logo', loading: 'eager' }}{%- else -%}<span>{{ shop.name }}</span>{%- endif -%}
+    </a>
+    {%- if items.size > 0 -%}
+    <nav class="bare-header__nav" aria-label="{{ 'header.menu' | t }}">
+      {%- for item in items -%}<a href="{{ item.url }}" data-queek-active>{{ item.title }}</a>{%- endfor -%}
+    </nav>
+    {%- endif -%}
+    <div class="bare-header__tools">
+      {%- if settings.header.show_search -%}<button type="button" class="bare-icon-button" aria-label="{{ 'header.search' | t }}" data-queek-action="open-search">{% render 'icon', name: 'search' %}</button>{%- endif -%}
+      {%- if settings.header.show_account -%}<button type="button" class="bare-icon-button" aria-label="{{ 'header.account' | t }}" data-queek-action="open-account" data-queek-auth>{% render 'icon', name: 'user' %}</button>{%- endif -%}
+      {%- if settings.header.show_cart -%}<button type="button" class="bare-icon-button" aria-label="{{ 'header.cart' | t }}" data-queek-action="open-cart">{% render 'icon', name: 'cart' %}<span class="bare-badge" data-queek-bind="cart-count" hidden>0</span></button>{%- endif -%}
+    </div>
+  </div>
+  {% render 'overlays' %}
+</header>
+{% schema %}
+{
+  "name": "Header",
+  "default": true,
+  "purpose": "Store name or logo, navigation, search, account and cart",
+  "settings": [
+    { "id": "logo", "type": "image", "note": "image url" },
+    { "id": "menu", "type": "object", "note": "nav menu" },
+    { "id": "show_search", "type": "boolean", "default": true },
+    { "id": "show_cart", "type": "boolean", "default": true },
+    { "id": "show_account", "type": "boolean", "default": true }
+  ],
+  "editable": ["color.accent", "type", "space.density"]
+}
+{% endschema %}

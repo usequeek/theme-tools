@@ -1,0 +1,8 @@
+{%- comment -%} Previous / Next around the page number. The links come ready from the page object. Param: pagination ({ current_page, has_more, previous_url, next_url }). {%- endcomment -%}
+{%- if pagination.previous_url != blank or pagination.next_url != blank -%}
+<nav class="bare-pager" aria-label="{{ 'collection.page' | t: current: pagination.current_page }}">
+  {%- if pagination.previous_url != blank -%}<a href="{{ pagination.previous_url }}">{{ 'collection.prev' | t }}</a>{%- endif -%}
+  <span>{{ 'collection.page' | t: current: pagination.current_page }}</span>
+  {%- if pagination.next_url != blank -%}<a href="{{ pagination.next_url }}">{{ 'collection.next' | t }}</a>{%- endif -%}
+</nav>
+{%- endif -%}
