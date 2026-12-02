@@ -5,7 +5,8 @@ import {
   FIELD_ID, FIELD_TYPE_ALIASES, FIELD_TYPES, FRAMEWORK_SECTION_TYPES, POLICY_PAGE_KINDS, REQUIRED_STANDALONE_SECTIONS, SECTION_SCOPES,
   SHAPE_SCOPES, STANDALONE_SECTIONS, TEMPLATES,
 } from '../liquid/registry.js';
-import { at, lineOf, liquidTheme, reaches, walkFile, type LiquidFile, type Node } from '../liquid/source.js';
+import { liquidFileRule } from '../liquid/file-rule.js';
+import { at, lineOf, liquidTheme, reaches, themeSlug, walkFile, type LiquidFile, type Node } from '../liquid/source.js';
 
 const SECTION_FILE = /^([a-z0-9_]+)--([a-z0-9-]+)$/;
 
@@ -137,6 +138,7 @@ export const schemaValidRule: Rule = {
   id: 'liquid/schema-valid',
   summary: 'every section has one valid {% schema %}, and config/settings_schema.json declares theme_info and core_variants',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const theme = liquidTheme(context);
     if (!theme.present) return [];
@@ -229,30 +231,29 @@ export const schemaValidRule: Rule = {
   },
 };
 
-export const noFrameworkSectionRule: Rule = {
-  id: 'liquid/no-framework-section',
-  summary: 'no section file for a block type or variant Queek renders itself',
-  kind: 'static',
-  run(context) {
-    const findings: Finding[] = [];
-    for (const file of liquidTheme(context).files.filter((candidate) => candidate.dir === 'sections')) {
-      const match = SECTION_FILE.exec(file.name);
-      if (!match) continue;
-      const [, scope = '', variant = ''] = match;
-      if (FRAMEWORK_SECTION_TYPES.has(scope)) {
-        findings.push(at(context, 'liquid/no-framework-section', 'reject', file.path, null, `\`${scope}\` blocks are drawn by Queek on every theme, so this file would never be used`, `Delete the file. Style the block with \`.theme-${liquidTheme(context).slug} .core-block-${scope.replace(/_/g, '-')}\`.`));
-      } else if (CORE_VARIANTS[scope]?.includes(variant)) {
-        findings.push(at(context, 'liquid/no-framework-section', 'reject', file.path, null, `\`${scope}/${variant}\` is a variant Queek renders itself, so this file would never be used`, `Delete the file and declare the variant under \`core_variants.${scope}\` in \`config/settings_schema.json\` if the theme wants it listed.`));
-      }
+export const noFrameworkSectionRule = liquidFileRule(
+  'liquid/no-framework-section',
+  'no section file for a block type or variant Queek renders itself',
+  (context, file) => {
+    const match = file.dir === 'sections' ? SECTION_FILE.exec(file.name) : null;
+    if (!match) return [];
+    const [, scope = '', variant = ''] = match;
+    if (FRAMEWORK_SECTION_TYPES.has(scope)) {
+      return [at(context, 'liquid/no-framework-section', 'reject', file.path, null, `\`${scope}\` blocks are drawn by Queek on every theme, so this file would never be used`, `Delete the file. Style the block with \`.theme-${themeSlug(context)} .core-block-${scope.replace(/_/g, '-')}\`.`)];
     }
-    return findings;
+    if (CORE_VARIANTS[scope]?.includes(variant)) {
+      return [at(context, 'liquid/no-framework-section', 'reject', file.path, null, `\`${scope}/${variant}\` is a variant Queek renders itself, so this file would never be used`, `Delete the file and declare the variant under \`core_variants.${scope}\` in \`config/settings_schema.json\` if the theme wants it listed.`)];
+    }
+    return [];
   },
-};
+  false,
+);
 
 export const fileNameRule: Rule = {
   id: 'liquid/file-name',
   summary: 'sections are <type>--<variant>.liquid, templates are the page types Queek knows, and the required cart files exist',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const theme = liquidTheme(context);
     if (!theme.present) return [];
@@ -286,39 +287,48 @@ export const fileNameRule: Rule = {
   },
 };
 
+/** A template named `<type>.<suffix>` for a type that takes alternates; null for any other file. */
+function alternateOf(file: LiquidFile): { type: string; suffix: string } | null {
+  if (file.dir !== 'templates') return null;
+  const [type = '', ...rest] = file.name.split('.');
+  return rest.length > 0 && ALTERNATE_TEMPLATE_TYPES.has(type) ? { type, suffix: rest.join('.') } : null;
+}
+
 const alternates = (context: ThemeContext): Array<{ file: LiquidFile; type: string; suffix: string }> => liquidTheme(context).files
-  .filter((file) => file.dir === 'templates')
   .flatMap((file) => {
-    const [type = '', ...rest] = file.name.split('.');
-    return rest.length > 0 && ALTERNATE_TEMPLATE_TYPES.has(type) ? [{ file, type, suffix: rest.join('.') }] : [];
+    const alternate = alternateOf(file);
+    return alternate ? [{ file, ...alternate }] : [];
   });
 
-export const reservedPageTemplatesRule: Rule = {
-  id: 'liquid/reserved-page-templates',
-  summary: 'no page.returns, page.shipping, page.privacy or page.terms template: those values mean store policies',
-  kind: 'static',
-  run(context) {
-    return alternates(context)
-      .filter(({ type, suffix }) => type === 'page' && POLICY_PAGE_KINDS.has(suffix))
-      .map(({ file, suffix }) => at(context, 'liquid/reserved-page-templates', 'reject', file.path, null, `\`page.${suffix}\` would be chosen for every store policy page, because \`${suffix}\` is the value those pages carry`, 'Rename the template, for example `page.policy-long.liquid`.'));
+export const reservedPageTemplatesRule = liquidFileRule(
+  'liquid/reserved-page-templates',
+  'no page.returns, page.shipping, page.privacy or page.terms template: those values mean store policies',
+  (context, file) => {
+    const alternate = alternateOf(file);
+    return alternate?.type === 'page' && POLICY_PAGE_KINDS.has(alternate.suffix)
+      ? [at(context, 'liquid/reserved-page-templates', 'reject', file.path, null, `\`page.${alternate.suffix}\` would be chosen for every store policy page, because \`${alternate.suffix}\` is the value those pages carry`, 'Rename the template, for example `page.policy-long.liquid`.')]
+      : [];
   },
-};
+  false,
+);
 
-export const pageKindTemplatesRule: Rule = {
-  id: 'liquid/page-kind-templates',
-  summary: 'a page.about, page.contact, page.faq or page.landing template styles every page of that kind, builders\' pages included',
-  kind: 'static',
-  run(context) {
-    return alternates(context)
-      .filter(({ type, suffix }) => type === 'page' && BUILDER_PAGE_KINDS.has(suffix))
-      .map(({ file, suffix }) => at(context, 'liquid/page-kind-templates', 'warn', file.path, null, `\`page.${suffix}\` styles every page whose kind is \`${suffix}\`, including the ones a merchant's AI assistant builds`, 'That is the point of a kind template; keep it if you mean it, or rename it to a style name such as `page.about-long.liquid`.'));
+export const pageKindTemplatesRule = liquidFileRule(
+  'liquid/page-kind-templates',
+  'a page.about, page.contact, page.faq or page.landing template styles every page of that kind, builders\' pages included',
+  (context, file) => {
+    const alternate = alternateOf(file);
+    return alternate?.type === 'page' && BUILDER_PAGE_KINDS.has(alternate.suffix)
+      ? [at(context, 'liquid/page-kind-templates', 'warn', file.path, null, `\`page.${alternate.suffix}\` styles every page whose kind is \`${alternate.suffix}\`, including the ones a merchant's AI assistant builds`, 'That is the point of a kind template; keep it if you mean it, or rename it to a style name such as `page.about-long.liquid`.')]
+      : [];
   },
-};
+  false,
+);
 
 export const alternateTemplateNameRule: Rule = {
   id: 'liquid/alternate-template-name',
   summary: 'alternate templates are <type>.<suffix>.liquid with a lowercase kebab suffix of at most 40 characters, and a product alternate places product-metafields',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const theme = liquidTheme(context);
     const findings: Finding[] = [];

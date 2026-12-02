@@ -2,10 +2,12 @@ import { gzipSync } from 'node:zlib';
 import postcss, { type ChildNode, type Rule as CssRule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import * as ts from 'typescript';
-import type { Finding, Rule } from '../types.js';
+import { isFirstParty } from '../liquid/first-party.js';
+import { memoized, parseMemoOf, type ParseMemo } from '../liquid/memo.js';
+import type { Finding, Rule, ThemeContext } from '../types.js';
 import {
-  CORE_FLOW_CLASSES, FLOW_PATH, OUTSIDE_THEME_SCRIPTS_ALLOWED, SENSITIVE_API, SERVER_ONLY_MODULES, TOKEN_KEY, WARN_CSS_GZIP_BYTES,
-  WARN_JS_GZIP_BYTES,
+  CORE_FLOW_CLASSES, FLOW_PATH, OUTSIDE_THEME_SCRIPTS_ALLOWED, SCRIPT_EXTENSION, SENSITIVE_API, SERVER_ONLY_MODULES, TOKEN_KEY,
+  WARN_CSS_GZIP_BYTES, WARN_JS_GZIP_BYTES,
 } from '../liquid/registry.js';
 import {
   at, attributeName, attributeText, attributesOf, closure, elementName, isElement, leadingText, lineOf, liquidTheme,
@@ -102,7 +104,13 @@ interface ParsedCss {
 
 const PHYSICAL = /^(?:margin|padding|border)-(?:left|right)(?:-[a-z]+)?$|^(?:left|right)$|^(?:border-(?:top|bottom)-(?:left|right)-radius)$/;
 
-function parseCss(file: CssSource): ParsedCss {
+/** `parseCssFresh`, kept by the stylesheet's bytes (and what else it reads: a `fonts/` path, the lines before it). */
+function parseCss(file: CssSource, memo?: ParseMemo): ParsedCss {
+  const parsed = memoized(memo, `css:${file.path.startsWith('fonts/') ? 'fonts' : 'sheet'}:${file.lineOffset}`, file.source, () => parseCssFresh(file));
+  return parsed.file === file ? parsed : { ...parsed, file };
+}
+
+function parseCssFresh(file: CssSource): ParsedCss {
   const parsed: ParsedCss = { file, rules: [], imports: [], notFontFace: [], physical: [], error: null };
   const line = (node: { source?: { start?: { line: number } } }): number => (node.source?.start?.line ?? 1) + file.lineOffset;
   try {
@@ -152,7 +160,7 @@ const cssCache = new WeakMap<object, ParsedCss[]>();
 function cssOf(theme: LiquidTheme): ParsedCss[] {
   let parsed = cssCache.get(theme);
   if (!parsed) {
-    parsed = theme.files.length > 0 ? cssSources(theme).map(parseCss) : [];
+    parsed = theme.files.length > 0 ? cssSources(theme).map((source) => parseCss(source, theme.memo)) : [];
     cssCache.set(theme, parsed);
   }
   return parsed;
@@ -172,6 +180,7 @@ export const cssScopedRule: Rule = {
   id: 'liquid/css-scoped',
   summary: 'every selector in the theme\'s CSS (files, <style> elements, linked stylesheets) sits under .theme-<slug>, so it cannot style checkout, sign-in or account pages',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const theme = liquidTheme(context);
     const className = `theme-${theme.slug}`;
@@ -216,6 +225,7 @@ export const noCoreFlowStylesRule: Rule = {
   id: 'liquid/no-core-flow-styles',
   summary: 'no selector for the checkout, sign-in or account markup Queek draws itself (escaped names and class patterns included)',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const findings: Finding[] = [];
     for (const css of cssOf(liquidTheme(context))) {
@@ -237,6 +247,7 @@ export const logicalPropertiesRule: Rule = {
   id: 'liquid/logical-properties',
   summary: 'CSS uses logical properties (margin-inline-start, inset-inline-end…) so right-to-left languages mirror without extra rules',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     return cssOf(liquidTheme(context))
       .filter((css) => css.physical.length > 0)
@@ -252,6 +263,7 @@ export const assetSizeRule: Rule = {
   id: 'liquid/asset-size',
   summary: 'the theme\'s script stays small enough not to slow every page (10 KB gzip) and its CSS under 100 KB gzip',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const theme = liquidTheme(context);
     const findings: Finding[] = [];
@@ -285,9 +297,9 @@ interface ScriptFacts {
   line: (node: ts.Node) => number;
 }
 
-function scriptOf(file: AssetFile): ScriptFacts {
+function scriptOf(file: AssetFile, memo?: ParseMemo): ScriptFacts {
   const kind = /\.[cm]?tsx$/i.test(file.path) ? ts.ScriptKind.TSX : /\.[cm]?ts$/i.test(file.path) ? ts.ScriptKind.TS : /\.jsx$/i.test(file.path) ? ts.ScriptKind.JSX : ts.ScriptKind.JS;
-  const source = ts.createSourceFile(file.path, file.source, ts.ScriptTarget.Latest, true, kind);
+  const source = memoized(memo, `script:${kind}`, file.source, () => ts.createSourceFile(file.path, file.source, ts.ScriptTarget.Latest, true, kind));
   return { file, source, line: (node) => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1 };
 }
 
@@ -295,10 +307,28 @@ const scriptCache = new WeakMap<object, ScriptFacts[]>();
 function scriptsOf(theme: ReturnType<typeof liquidTheme>): ScriptFacts[] {
   let parsed = scriptCache.get(theme);
   if (!parsed) {
-    parsed = theme.scripts.map(scriptOf);
+    parsed = theme.scripts.map((script) => scriptOf(script, theme.memo));
     scriptCache.set(theme, parsed);
   }
   return parsed;
+}
+
+/**
+ * A `file`-scope rule over the theme's browser scripts: `check` sees one parsed script, so its findings are a function
+ * of that script's bytes and path, and the check's first-party flag.
+ */
+function scriptRule(id: string, summary: string, check: (context: ThemeContext, script: ScriptFacts) => Finding[]): Rule {
+  return {
+    id,
+    summary,
+    kind: 'static',
+    scope: 'file',
+    file: {
+      accepts: (path) => path.startsWith('assets/') && SCRIPT_EXTENSION.test(path),
+      run: (context, path, source) => check(context, scriptOf({ path, source }, parseMemoOf(context))),
+    },
+    run: (context) => scriptsOf(liquidTheme(context)).flatMap((script) => check(context, script)),
+  };
 }
 
 function visit(node: ts.Node, each: (node: ts.Node) => void): void {
@@ -324,66 +354,60 @@ function requestedUrl(node: ts.Node, source: ts.SourceFile): string | null {
   return null;
 }
 
-export const jsBoundaryRule: Rule = {
-  id: 'liquid/js-boundary',
-  summary: 'theme scripts never read sign-in tokens or cookies, never call checkout or account APIs, and import no server modules',
-  kind: 'static',
-  run(context) {
-    const theme = liquidTheme(context);
+export const jsBoundaryRule = scriptRule(
+  'liquid/js-boundary',
+  'theme scripts never read sign-in tokens or cookies, never call checkout or account APIs, and import no server modules',
+  (context, script) => {
     const findings: Finding[] = [];
-    const report = (script: ScriptFacts, node: ts.Node, severity: 'reject' | 'warn', found: string, fix: string): void => {
+    const report = (node: ts.Node, severity: 'reject' | 'warn', found: string, fix: string): void => {
       findings.push(at(context, 'liquid/js-boundary', severity, script.file.path, script.line(node), found, fix));
     };
 
-    if (!theme.firstParty && !OUTSIDE_THEME_SCRIPTS_ALLOWED) {
-      for (const script of theme.scripts) {
-        findings.push(at(context, 'liquid/js-boundary', 'reject', script.path, null, 'a theme Queek has not marked first-party ships no browser script yet: scripts open to outside themes once Queek serves them from their own host, under a strict policy',
-          'Build the behaviour from `data-queek-action` bindings and CSS for now, and remove the file.'));
+    if (!isFirstParty(context) && !OUTSIDE_THEME_SCRIPTS_ALLOWED) {
+      findings.push(at(context, 'liquid/js-boundary', 'reject', script.file.path, null, 'a theme Queek has not marked first-party ships no browser script yet: scripts open to outside themes once Queek serves them from their own host, under a strict policy',
+        'Build the behaviour from `data-queek-action` bindings and CSS for now, and remove the file.'));
+    }
+
+    visit(script.source, (node) => {
+      if ((ts.isPropertyAccessExpression(node) && node.name.text === 'cookie' && /(?:^|\.)document$/.test(node.expression.getText(script.source)))
+        || (ts.isElementAccessExpression(node) && stringValue(node.argumentExpression) === 'cookie' && /(?:^|\.)document$/.test(node.expression.getText(script.source)))) {
+        report(node, 'reject', '`document.cookie` is read or written; cookies hold the shopper\'s session', 'Remove it. A theme stores nothing about the shopper; use `Queek.cart` for the cart.');
       }
-    }
+      const text = stringValue(node);
+      // A literal that is the address of a request is reported once, by the request check below.
+      const isRequestAddress = node.parent !== undefined && requestedUrl(node.parent, script.source) === text;
+      if (text !== null && ts.isStringLiteralLike(node) && !isRequestAddress) {
+        if (/queek_client_/i.test(text)) report(node, 'reject', `\`${text}\` is the key the shopper's sign-in token is stored under`, 'A theme never reads or writes sign-in tokens.');
+        else if (SENSITIVE_API.test(text)) report(node, 'reject', `\`${text}\` is a checkout, sign-in or account API path, which themes may not call`, 'Link to the page instead (`/account`), or use `Queek.cart` for the cart.');
+      }
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+        const target = node.expression.expression.getText(script.source);
+        const method = node.expression.name.text;
+        if (STORAGE.test(target) && ['getItem', 'setItem', 'removeItem'].includes(method)) {
+          const key = stringValue(node.arguments[0]);
+          if (key !== null && TOKEN_KEY.test(key)) report(node, 'reject', `\`${target}.${method}('${key}')\` reaches a sign-in or session token`, 'A theme never reads or writes tokens.');
+        }
+        if (STORAGE.test(target) && method === 'key') report(node, 'reject', `\`${target}.key()\` walks everything in storage, tokens included`, 'Read only the keys your theme wrote itself.');
+        if (target === 'Object' && ['keys', 'entries', 'values', 'assign'].includes(method) && node.arguments[0] && STORAGE.test(node.arguments[0].getText(script.source))) {
+          report(node, 'reject', `\`Object.${method}(${node.arguments[0].getText(script.source)})\` walks everything in storage, tokens included`, 'Read only the keys your theme wrote itself.');
+        }
+      }
+      if (ts.isForInStatement(node) && STORAGE.test(node.expression.getText(script.source))) report(node, 'reject', 'a `for…in` over browser storage walks tokens too', 'Read only the keys your theme wrote itself.');
 
-    for (const script of scriptsOf(theme)) {
-      visit(script.source, (node) => {
-        if ((ts.isPropertyAccessExpression(node) && node.name.text === 'cookie' && /(?:^|\.)document$/.test(node.expression.getText(script.source)))
-          || (ts.isElementAccessExpression(node) && stringValue(node.argumentExpression) === 'cookie' && /(?:^|\.)document$/.test(node.expression.getText(script.source)))) {
-          report(script, node, 'reject', '`document.cookie` is read or written; cookies hold the shopper\'s session', 'Remove it. A theme stores nothing about the shopper; use `Queek.cart` for the cart.');
-        }
-        const text = stringValue(node);
-        // A literal that is the address of a request is reported once, by the request check below.
-        const isRequestAddress = node.parent !== undefined && requestedUrl(node.parent, script.source) === text;
-        if (text !== null && ts.isStringLiteralLike(node) && !isRequestAddress) {
-          if (/queek_client_/i.test(text)) report(script, node, 'reject', `\`${text}\` is the key the shopper's sign-in token is stored under`, 'A theme never reads or writes sign-in tokens.');
-          else if (SENSITIVE_API.test(text)) report(script, node, 'reject', `\`${text}\` is a checkout, sign-in or account API path, which themes may not call`, 'Link to the page instead (`/account`), or use `Queek.cart` for the cart.');
-        }
-        if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-          const target = node.expression.expression.getText(script.source);
-          const method = node.expression.name.text;
-          if (STORAGE.test(target) && ['getItem', 'setItem', 'removeItem'].includes(method)) {
-            const key = stringValue(node.arguments[0]);
-            if (key !== null && TOKEN_KEY.test(key)) report(script, node, 'reject', `\`${target}.${method}('${key}')\` reaches a sign-in or session token`, 'A theme never reads or writes tokens.');
-          }
-          if (STORAGE.test(target) && method === 'key') report(script, node, 'reject', `\`${target}.key()\` walks everything in storage, tokens included`, 'Read only the keys your theme wrote itself.');
-          if (target === 'Object' && ['keys', 'entries', 'values', 'assign'].includes(method) && node.arguments[0] && STORAGE.test(node.arguments[0].getText(script.source))) {
-            report(script, node, 'reject', `\`Object.${method}(${node.arguments[0].getText(script.source)})\` walks everything in storage, tokens included`, 'Read only the keys your theme wrote itself.');
-          }
-        }
-        if (ts.isForInStatement(node) && STORAGE.test(node.expression.getText(script.source))) report(script, node, 'reject', 'a `for…in` over browser storage walks tokens too', 'Read only the keys your theme wrote itself.');
+      const url = requestedUrl(node, script.source);
+      if (url !== null) {
+        if (FLOW_PATH.test(url) || SENSITIVE_API.test(url)) report(node, 'reject', `a request to \`${url}\` reaches checkout, sign-in or account, which theme scripts may not`, 'Link to the page instead; the cart is `Queek.cart`.');
+        else if (/^(?:https?:)?\/\//i.test(url)) report(node, 'warn', `a request to another host (\`${url.slice(0, 60)}\`) sends the shopper's IP and page to a third party`, 'Fetch from the store (`/api/...`), or load the data at build time.');
+      }
 
-        const url = requestedUrl(node, script.source);
-        if (url !== null) {
-          if (FLOW_PATH.test(url) || SENSITIVE_API.test(url)) report(script, node, 'reject', `a request to \`${url}\` reaches checkout, sign-in or account, which theme scripts may not`, 'Link to the page instead; the cart is `Queek.cart`.');
-          else if (/^(?:https?:)?\/\//i.test(url)) report(script, node, 'warn', `a request to another host (\`${url.slice(0, 60)}\`) sends the shopper's IP and page to a third party`, 'Fetch from the store (`/api/...`), or load the data at build time.');
-        }
-
-        const specifier = importedModule(node);
-        if (specifier !== null && (SERVER_ONLY_MODULES.has(specifier) || specifier.startsWith('node:'))) {
-          report(script, node, 'reject', `\`${specifier}\` is a server-only module and cannot run in the browser`, 'Remove the import; theme scripts run in the browser only.');
-        }
-      });
-    }
+      const specifier = importedModule(node);
+      if (specifier !== null && (SERVER_ONLY_MODULES.has(specifier) || specifier.startsWith('node:'))) {
+        report(node, 'reject', `\`${specifier}\` is a server-only module and cannot run in the browser`, 'Remove the import; theme scripts run in the browser only.');
+      }
+    });
     return findings;
   },
-};
+);
 
 const CART_URL = /(?:^|\/)cart(?:\/|\.js|\?|$)|store\/cart/i;
 const CART_STORE_IMPORT = /(?:^|\/)(?:cart-store|use-shop-cart|use-cart-sync)(?:\.|$)|@usequeek\/theme-kit\/(?:stores|hooks)\//;
@@ -416,6 +440,7 @@ export const cartUsesApiRule: Rule = {
   id: 'liquid/cart-uses-api',
   summary: 'the cart changes only through Queek.cart or data-queek-action, never by posting to cart URLs, writing the cart store or storage',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const theme = liquidTheme(context);
     const findings: Finding[] = [];
@@ -462,28 +487,25 @@ export const cartUsesApiRule: Rule = {
   },
 };
 
-export const cartChangeLoopRule: Rule = {
-  id: 'liquid/cart-change-loop',
-  summary: 'a cart:change handler does not call Queek.cart.get(): get() fires cart:change again and the page freezes',
-  kind: 'static',
-  run(context) {
+export const cartChangeLoopRule = scriptRule(
+  'liquid/cart-change-loop',
+  'a cart:change handler does not call Queek.cart.get(): get() fires cart:change again and the page freezes',
+  (context, script) => {
     const findings: Finding[] = [];
-    for (const script of scriptsOf(liquidTheme(context))) {
-      visit(script.source, (node) => {
-        if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression) || !['on', 'addEventListener'].includes(node.expression.name.text)) return;
-        if (stringValue(node.arguments[0]) !== 'cart:change') return;
-        const handler = node.arguments.find((argument) => ts.isArrowFunction(argument) || ts.isFunctionExpression(argument));
-        if (!handler) return;
-        visit(handler, (inner) => {
-          if (ts.isCallExpression(inner) && /(?:^|\.)cart\.get$/.test(inner.expression.getText(script.source))) {
-            findings.push(at(context, 'liquid/cart-change-loop', 'warn', script.file.path, script.line(inner), '`cart.get()` inside a `cart:change` handler fires `cart:change` again, which loops forever', 'Use the cart the event carries, or read it once outside the handler.'));
-          }
-        });
+    visit(script.source, (node) => {
+      if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression) || !['on', 'addEventListener'].includes(node.expression.name.text)) return;
+      if (stringValue(node.arguments[0]) !== 'cart:change') return;
+      const handler = node.arguments.find((argument) => ts.isArrowFunction(argument) || ts.isFunctionExpression(argument));
+      if (!handler) return;
+      visit(handler, (inner) => {
+        if (ts.isCallExpression(inner) && /(?:^|\.)cart\.get$/.test(inner.expression.getText(script.source))) {
+          findings.push(at(context, 'liquid/cart-change-loop', 'warn', script.file.path, script.line(inner), '`cart.get()` inside a `cart:change` handler fires `cart:change` again, which loops forever', 'Use the cart the event carries, or read it once outside the handler.'));
+        }
       });
-    }
+    });
     return findings;
   },
-};
+);
 
 export const LIQUID_ASSET_RULES: Rule[] = [
   cssScopedRule, noCoreFlowStylesRule, logicalPropertiesRule, assetSizeRule, jsBoundaryRule, cartUsesApiRule, cartChangeLoopRule,

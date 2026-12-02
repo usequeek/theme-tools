@@ -3,6 +3,7 @@ import { join, relative, resolve } from 'node:path';
 import { toLiquidHtmlAST } from '@shopify/liquid-html-parser';
 import { finding, type Finding, type Severity, type ThemeContext } from '../types.js';
 import { isFirstParty, isUpload } from './first-party.js';
+import { memoized, parseMemoOf, type ParseMemo } from './memo.js';
 import { SCRIPT_EXTENSION, UPLOAD_NAME } from './registry.js';
 
 /** The public description of every `liquid/*` rule; each finding links to its heading. */
@@ -50,6 +51,8 @@ export interface LiquidTheme {
   scripts: AssetFile[];
   /** Absolute path of the theme (for existence checks). */
   dir: string;
+  /** The parse results an incremental check keeps between runs; rules that parse a file's CSS or script go through it. */
+  memo: ParseMemo | undefined;
 }
 
 const SKIP_KEYS = new Set(['position', 'blockStartPosition', 'blockEndPosition', 'source', 'attributePosition', 'markupPosition']);
@@ -126,7 +129,11 @@ function expandOpaqueMarkup(node: unknown): void {
   for (const [name, value] of Object.entries(element)) if (value && typeof value === 'object' && !SKIP_KEYS.has(name)) expandOpaqueMarkup(value);
 }
 
-function parse(source: string): Pick<LiquidFile, 'ast' | 'error'> {
+function parse(source: string, memo?: ParseMemo): Pick<LiquidFile, 'ast' | 'error'> {
+  return memoized(memo, 'liquid', source, () => parseFresh(source));
+}
+
+function parseFresh(source: string): Pick<LiquidFile, 'ast' | 'error'> {
   try {
     const ast = toLiquidHtmlAST(source, { mode: 'strict', allowUnclosedDocumentNode: false }) as unknown as Node;
     expandOpaqueMarkup(ast);
@@ -138,7 +145,7 @@ function parse(source: string): Pick<LiquidFile, 'ast' | 'error'> {
 }
 
 /** `theme-<slug>`'s slug: the settings schema's `theme_info`, else what the context derived. */
-function slugOf(context: ThemeContext): string {
+export function themeSlug(context: ThemeContext): string {
   try {
     const schema = JSON.parse(context.read('config/settings_schema.json') ?? 'null') as Array<{ name?: string; theme_slug?: unknown }> | null;
     const info = Array.isArray(schema) ? schema.find((entry) => entry?.name === 'theme_info') : undefined;
@@ -166,20 +173,35 @@ function cssPaths(context: ThemeContext): string[] {
   return context.exists('theme.css') ? ['theme.css', ...files] : files;
 }
 
+/** The Liquid files a theme folder holds, in the order the rules report them: `layout/`, `sections/`, `snippets/`, `templates/`, each by name. */
+export function liquidPaths(context: ThemeContext): string[] {
+  return LIQUID_DIRS.flatMap((dir) => list(join(context.dir, dir)).filter((name) => name.endsWith('.liquid')).sort().map((entry) => `${dir}/${entry}`));
+}
+
+/** One Liquid file, read and parsed; null when the context cannot read it. A parse the context's memo holds is not made again. */
+export function liquidFileAt(context: ThemeContext, path: string): LiquidFile | null {
+  const source = context.read(path);
+  return source === null ? null : liquidFileOf(context, path, source);
+}
+
+/** A Liquid file from bytes the caller has read, parsed (or taken from the context's memo). */
+export function liquidFileOf(context: ThemeContext, path: string, source: string): LiquidFile {
+  const dir = path.slice(0, path.indexOf('/')) as LiquidDir;
+  return { path, dir, name: path.slice(dir.length + 1).replace(/\.liquid$/, ''), source, ...parse(source, parseMemoOf(context)) };
+}
+
+/** The browser scripts under `assets/`, by path. */
+export function scriptPaths(context: ThemeContext): string[] {
+  return listAll(join(context.dir, 'assets'), (name) => SCRIPT_EXTENSION.test(name)).map((path) => `assets/${path}`);
+}
+
 /** Everything the `liquid/*` rules read, parsed once per check run. */
 export function liquidTheme(context: ThemeContext): LiquidTheme {
   const cached = cache.get(context);
   if (cached) return cached;
 
-  const files: LiquidFile[] = [];
-  for (const dir of LIQUID_DIRS) {
-    for (const entry of list(join(context.dir, dir)).filter((name) => name.endsWith('.liquid')).sort()) {
-      const path = `${dir}/${entry}`;
-      const source = context.read(path);
-      if (source === null) continue;
-      files.push({ path, dir, name: entry.replace(/\.liquid$/, ''), source, ...parse(source) });
-    }
-  }
+  const memo = parseMemoOf(context);
+  const files = liquidPaths(context).flatMap((path) => liquidFileAt(context, path) ?? []);
 
   // Every read goes through the context: on an upload that refuses `..`, links in any path part and oversized files.
   const read = (paths: string[]): AssetFile[] => paths.flatMap((path) => {
@@ -190,14 +212,15 @@ export function liquidTheme(context: ThemeContext): LiquidTheme {
   const cssFiles = files.length > 0 ? [...new Set([...cssPaths(context), ...linked.assets])] : [];
   const theme: LiquidTheme = {
     present: files.length > 0,
-    slug: slugOf(context),
+    slug: themeSlug(context),
     firstParty: isFirstParty(context),
     files,
     byPath: new Map(files.map((file) => [file.path, file])),
     css: read(cssFiles),
     unreadableStylesheets: linked.unreadable,
-    scripts: files.length > 0 ? read(listAll(join(context.dir, 'assets'), (name) => SCRIPT_EXTENSION.test(name)).map((path) => `assets/${path}`)) : [],
+    scripts: files.length > 0 ? read(scriptPaths(context)) : [],
     dir: context.dir,
+    memo,
   };
   cache.set(context, theme);
   return theme;
@@ -224,8 +247,9 @@ function linkedStylesheets(files: LiquidFile[]): { assets: string[]; unreadable:
       if (!rel || (relText !== null && !/(?:^|\s)stylesheet(?:\s|$)/i.test(relText))) return;
       const href = attributesOf(node).find((attribute) => attributeName(attribute) === 'href');
       const name = href ? assetNameOf(href.value) : null;
-      // Only a plain file name in assets/ is followed: `../x` or `/dev/zero` would read outside the theme.
-      if (name !== null && UPLOAD_NAME.test(name)) assets.add(`assets/${name}`);
+      // Only a plain `.css` file name in assets/ is followed: `../x` or `/dev/zero` would read outside the theme, and no other
+      // file is read as CSS, so the bytes of an image or a font are never read by a rule.
+      if (name !== null && UPLOAD_NAME.test(name) && name.endsWith('.css')) assets.add(`assets/${name}`);
       else if (name !== null) unreadable.push({ file: file.path, line: lineOf(file.source, node.position?.start ?? 0), href: name });
       else unreadable.push({ file: file.path, line: lineOf(file.source, node.position?.start ?? 0), href: href ? (staticText(href.value) ?? 'a computed address') : 'no href' });
     });

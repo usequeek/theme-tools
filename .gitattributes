@@ -2,3 +2,8 @@
 # Windows checkout (core.autocrlf) must never rewrite its line endings.
 packages/cli/test/fixtures/add-to-cart-parity.json -text
 packages/cli/test/fixtures/manifest-parity.json -text
+
+# Hashed or read byte for byte by tests (the Liquid packager's golden sha256 map, the README's heading lines),
+# so a Windows checkout (core.autocrlf) must never rewrite their line endings.
+packages/cli/test/fixtures/liquid-package/** -text
+packages/theme-check/README.md text eol=lf

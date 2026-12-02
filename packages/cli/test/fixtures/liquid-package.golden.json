@@ -1,0 +1,17 @@
+{
+  "assets/mark.svg": "6487549cb989d010c171511d0ab8dfad74801aaf2da0dd51aa96688b43dfe921",
+  "assets/overlays.css": "5b263d23bd53b5fb5e4a2fc57f505f6f2e0823bd1395d4af6a3e23307045eaee",
+  "assets/theme.css": "84b63cf926b310449f0363668954f0acf0ff8a73314fe35ebface6317efbf577",
+  "assets/theme.js": "73a75851beb5411ad41526b3f374e82be8e90673317d4824bae825bfd54ecfd4",
+  "config/settings_schema.json": "d35275869ed8dcc167a2d4c2b944f2d3c4db9493eec67a68cc566dc064fb2400",
+  "demo.json": "6757ead926a544e6afbf8f83db26fc141c419064ab5ab1942692fba23f92b6a8",
+  "demos/foods.json": "036456a70598837d5a28a1fd4dab7d9e3b10a1c0c03fd5365192b4caea288fb5",
+  "fonts/mini-latin.woff2": "35e6bcabf79829585d88a705621168f6f509abc8728d2ac74769aa4a87f36ae8",
+  "layout/theme.liquid": "f1cd6e3042fb774388b7f4d39b0076c9d55284542ef0103f18217ae7587d4c72",
+  "locales/en.default.json": "bad3d6535ec44309f2067824e4f7e716113adebf8956826e6d0bcfcd629e72a2",
+  "screenshots.json": "bd1346c83e1995abe4f67c1c28e97a44271d9bf2f105719297a8557825fd053c",
+  "sections/header--minimal.liquid": "aeaf83bf302304d9b6933706dc9364ce655a9912af28c8a00a50face341dfd8e",
+  "snippets/card.liquid": "661fceec68724f907637bbb13be27f3f924e4865c26317f0d063c97457baa04f",
+  "templates/index.liquid": "10400d26e8e8836a874eccad97c4c39cde74a7901c8375a6c98fc1fb1eaea8e8",
+  "theme.config.json": "262e794fcda729245df04483297c3be59ed11b725a32510f809cc1802d6dbcd7"
+}
