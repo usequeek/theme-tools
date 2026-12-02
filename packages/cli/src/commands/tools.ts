@@ -1,27 +1,38 @@
+import { Args } from '@oclif/core';
 import { BaseCommand } from '../lib/base-command.js';
-import { openMcp } from '../lib/mcp-command.js';
+import { describeTool, describeToolList, findTool, openMcp } from '../lib/mcp-command.js';
 import type { McpTool } from '../lib/queek-mcp.js';
 
-const firstLine = (text: string): string => {
-  const line = text.trim().split('\n')[0]?.trim() ?? '';
-  return line.length > 100 ? `${line.slice(0, 99)}…` : line;
-};
-
 export default class Tools extends BaseCommand {
-  static override summary = 'List the Queek tools you can run with `queek call`.';
+  static override summary = 'List the Queek tools you can run with `queek call`, or show one.';
 
-  static override description = 'The same tools an AI connector sees, one line each. --json adds every tool\'s full description and input schema.';
+  static override description = 'Starts with the Queek OS instructions (the rules for using the tools; also `queek instructions`), then the tools, one line each. Give a tool name to see its full description and input schema. --json adds `instructions` and every tool\'s full description and input schema.';
 
-  static override examples = ['<%= config.bin %> <%= command.id %>', '<%= config.bin %> <%= command.id %> --json'];
+  static override examples = ['<%= config.bin %> <%= command.id %>', '<%= config.bin %> <%= command.id %> --json', '<%= config.bin %> <%= command.id %> list_products'];
 
-  async run(): Promise<{ tools: McpTool[] }> {
-    const { flags } = await this.parse(Tools);
+  static override args = {
+    name: Args.string({ description: 'A tool name: show just that tool, with its input schema.', required: false }),
+  };
+
+  async run(): Promise<{ instructions: string | null; tools: McpTool[] } | { instructions: string | null; tool: McpTool }> {
+    const { args, flags } = await this.parse(Tools);
     this.setVerbose(flags.verbose as boolean | undefined);
     const mcp = await openMcp(this.flowIO(), this.config.version).catch((error: unknown) => this.failWith(error));
     try {
+      const instructions = mcp.getInstructions();
       const tools = await mcp.listTools().catch((error: unknown) => this.failWith(error));
-      for (const tool of tools) this.log(`${tool.name}  ${firstLine(tool.description)}`.trimEnd());
-      return { tools };
+      if (args.name !== undefined) {
+        let tool: McpTool;
+        try {
+          tool = findTool(tools, args.name);
+        } catch (error) {
+          this.error(error instanceof Error ? error.message : String(error), { exit: 1 });
+        }
+        this.log(describeTool(tool));
+        return { instructions, tool };
+      }
+      this.log(describeToolList(instructions, tools));
+      return { instructions, tools };
     } finally {
       await mcp.close();
     }

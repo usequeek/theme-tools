@@ -26,6 +26,7 @@ import AppInstall from './app/install.js';
 import AppEnvPull from './app/env/pull.js';
 import AppReviewReply from './app/review/reply.js';
 import Call from './call.js';
+import Instructions from './instructions.js';
 import Store from './store/index.js';
 import StoreUse from './store/use.js';
 import Stores from './stores.js';
@@ -71,6 +72,7 @@ export const COMMANDS = {
   'app:env:pull': AppEnvPull,
   'app:review:reply': AppReviewReply,
   call: Call,
+  instructions: Instructions,
   store: Store,
   'store:use': StoreUse,
   stores: Stores,
