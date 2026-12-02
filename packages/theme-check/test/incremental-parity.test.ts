@@ -294,18 +294,69 @@ describe('incremental == cold', () => {
   });
 });
 
-describe('the changed list', () => {
-  it('is trusted: a file edited but not listed keeps the findings the memo holds, which a check of the tree would not give', async () => {
+describe('the changed list is a hint', () => {
+  const footer = 'sections/footer--minimal.liquid';
+
+  it('is never what the findings depend on: an edit that is not listed is found, as in a cold check', async () => {
     const dir = join(scratch(), 'theme');
     cpSync(FIXTURE, dir, { recursive: true });
     const memo = createCheckMemo();
     await checkUploadedFiles(dir, [], memo);
-    writeFileSync(join(dir, 'sections', 'footer--minimal.liquid'), `${readFileSync(join(dir, 'sections', 'footer--minimal.liquid'), 'utf8')}\n<script>1</script>\n`);
-    const unlisted = await checkUploadedFiles(dir, [], memo);
+    const edits = new Edits(dir);
+    edits.edit(footer, (text) => `${text}\n<script>1</script>\n`);
     const cold = await checkUploadedTheme(dir);
-    expect(key(unlisted.findings)).not.toEqual(key(cold.findings));
-    const listed = await checkUploadedFiles(dir, ['sections/footer--minimal.liquid'], memo);
-    expect(key(listed.findings)).toEqual(key(cold.findings));
+    const unlisted = await checkUploadedFiles(dir, [], memo);
+    expect(key(unlisted.findings)).toEqual(key(cold.findings));
+    expect(unlisted.findings.some((finding) => finding.rule === 'liquid/no-inline-script')).toBe(true);
+  });
+
+  it('survives two runs sharing one memo with a wrong list each time', async () => {
+    const dir = join(scratch(), 'theme');
+    cpSync(FIXTURE, dir, { recursive: true });
+    const memo = createCheckMemo();
+    const baseline = await checkUploadedTheme(dir);
+    await checkUploadedFiles(dir, [], memo);
+    const edits = new Edits(dir);
+
+    edits.edit(footer, (text) => `${text}\n<script>1</script>\n`);
+    expect(key((await checkUploadedFiles(dir, ['snippets/card.liquid'], memo)).findings)).toEqual(key((await checkUploadedTheme(dir)).findings));
+
+    edits.edit('snippets/card.liquid', (text) => `${text}\n<img src="z.png">\n`);
+    edits.edit('assets/theme.js', (text) => `${text}\ndocument.cookie;\n`);
+    expect(key((await checkUploadedFiles(dir, [footer], memo)).findings)).toEqual(key((await checkUploadedTheme(dir)).findings));
+
+    edits.revert();
+    expect(key((await checkUploadedFiles(dir, ['does/not/exist.liquid'], memo)).findings)).toEqual(key(baseline.findings));
+  });
+});
+
+describe('a memo', () => {
+  const version = (JSON.parse(readFileSync(join(HERE, '..', 'package.json'), 'utf8')) as { version: string }).version;
+
+  it('made by another version of the package is discarded: its findings are not returned', async () => {
+    const dir = join(scratch(), 'theme');
+    cpSync(FIXTURE, dir, { recursive: true });
+    const memo = createCheckMemo();
+    await checkUploadedFiles(dir, [], memo);
+    expect(memo.inputs).toContain(version);
+    // As if an older release filled it with findings the current rules would not give.
+    memo.inputs = memo.inputs.replace(version, '0.0.0');
+    for (const kept of Object.values(memo.files)) for (const entry of Object.values(kept)) entry.findings = [{ rule: 'x/stale', severity: 'reject', theme: 'x', found: 'stale', fix: 'stale' }];
+    const cold = await checkUploadedTheme(dir);
+    const result = await checkUploadedFiles(dir, [], memo);
+    expect(key(result.findings)).toEqual(key(cold.findings));
+    expect(result.fileRuns.reused).toBe(0);
+  });
+
+  it('made for another rule set is discarded the same way', async () => {
+    const dir = join(scratch(), 'theme');
+    cpSync(FIXTURE, dir, { recursive: true });
+    const memo = createCheckMemo();
+    await checkUploadedFiles(dir, [], memo);
+    const parts = memo.inputs.split('\0');
+    parts[1] = 'another-rule-set';
+    memo.inputs = parts.join('\0');
+    expect((await checkUploadedFiles(dir, [], memo)).fileRuns.reused).toBe(0);
   });
 });
 
@@ -316,7 +367,8 @@ describe('the changed list', () => {
 const subjects: Array<[string, string]> = [['the fixture theme', FIXTURE], ...queekThemes.map((name): [string, string] => [`${name}`, join(THEMES_DIR, name)])];
 
 describe('a file-scope rule reads one file', () => {
-  it.each(subjects)('%s: each file checked alone, in a tree of its own, gets the findings it gets in its theme', async (_name, source) => {
+  it.each(subjects)('%s: each file checked alone, in a tree of its own, gets the findings it gets in its theme', async (_name, source_) => {
+    const source = source_;
     const full = loadUploadContext(source);
     markFirstParty(full, false);
     const alone = join(scratch(), 'theme');
@@ -335,7 +387,8 @@ describe('a file-scope rule reads one file', () => {
       cpSync(join(source, path), join(alone, path));
       for (const rule of fileRules) {
         if (!rule.file?.accepts(path)) continue;
-        expect(key(rule.file.run(aloneContext, path)), `${rule.id} on ${path}`).toEqual(key(rule.file.run(full, path)));
+        const text = readFileSync(join(source_, path), 'utf8');
+        expect(key(rule.file.run(aloneContext, path, text)), `${rule.id} on ${path}`).toEqual(key(rule.file.run(full, path, text)));
       }
       rmSync(join(alone, path), { force: true });
     }
@@ -364,4 +417,29 @@ describe('binary assets', () => {
     expect(key(blank.findings)).toEqual(key(real.findings));
     if (source !== FIXTURE) expect(blanked).toBeGreaterThan(0);
   }, 120_000);
+});
+
+describe('a stylesheet link to a file that is not CSS', () => {
+  const LINK = `<link rel="stylesheet" href="{{ 'x.png' | asset_url }}">\n`;
+  const UNSCOPED = 'body { color: red; }\n';
+
+  async function tree(png: Buffer | string): Promise<string> {
+    const dir = join(scratch(), 'theme');
+    cpSync(FIXTURE, dir, { recursive: true });
+    writeFileSync(join(dir, 'assets', 'x.png'), png);
+    writeFileSync(join(dir, 'sections', 'header--minimal.liquid'), `${readFileSync(join(dir, 'sections', 'header--minimal.liquid'), 'utf8')}\n${LINK}`);
+    return dir;
+  }
+
+  it('is reported as unreadable, whatever its bytes, so skipping the bytes of images changes nothing', async () => {
+    const real = await tree(UNSCOPED);
+    const blank = await tree(Buffer.alloc(UNSCOPED.length));
+    const env = { root: 'theme/' };
+    const cold = await checkUploadedTheme(real, { env });
+    expect(cold.findings.some((finding) => finding.rule === 'liquid/css-scoped' && finding.found.includes('x.png'))).toBe(true);
+    expect(cold.findings.some((finding) => finding.found.includes('not under'))).toBe(false);
+    expect(key((await checkUploadedTheme(blank, { env })).findings)).toEqual(key(cold.findings));
+    expect(key((await checkUploadedFiles(blank, [], createCheckMemo(), { env })).findings)).toEqual(key(cold.findings));
+    expect(key((await checkUploadedFiles(real, [], createCheckMemo(), { env })).findings)).toEqual(key(cold.findings));
+  });
 });

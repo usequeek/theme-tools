@@ -181,7 +181,11 @@ export function liquidPaths(context: ThemeContext): string[] {
 /** One Liquid file, read and parsed; null when the context cannot read it. A parse the context's memo holds is not made again. */
 export function liquidFileAt(context: ThemeContext, path: string): LiquidFile | null {
   const source = context.read(path);
-  if (source === null) return null;
+  return source === null ? null : liquidFileOf(context, path, source);
+}
+
+/** A Liquid file from bytes the caller has read, parsed (or taken from the context's memo). */
+export function liquidFileOf(context: ThemeContext, path: string, source: string): LiquidFile {
   const dir = path.slice(0, path.indexOf('/')) as LiquidDir;
   return { path, dir, name: path.slice(dir.length + 1).replace(/\.liquid$/, ''), source, ...parse(source, parseMemoOf(context)) };
 }
@@ -243,8 +247,9 @@ function linkedStylesheets(files: LiquidFile[]): { assets: string[]; unreadable:
       if (!rel || (relText !== null && !/(?:^|\s)stylesheet(?:\s|$)/i.test(relText))) return;
       const href = attributesOf(node).find((attribute) => attributeName(attribute) === 'href');
       const name = href ? assetNameOf(href.value) : null;
-      // Only a plain file name in assets/ is followed: `../x` or `/dev/zero` would read outside the theme.
-      if (name !== null && UPLOAD_NAME.test(name)) assets.add(`assets/${name}`);
+      // Only a plain `.css` file name in assets/ is followed: `../x` or `/dev/zero` would read outside the theme, and no other
+      // file is read as CSS, so the bytes of an image or a font are never read by a rule.
+      if (name !== null && UPLOAD_NAME.test(name) && name.endsWith('.css')) assets.add(`assets/${name}`);
       else if (name !== null) unreadable.push({ file: file.path, line: lineOf(file.source, node.position?.start ?? 0), href: name });
       else unreadable.push({ file: file.path, line: lineOf(file.source, node.position?.start ?? 0), href: href ? (staticText(href.value) ?? 'a computed address') : 'no href' });
     });

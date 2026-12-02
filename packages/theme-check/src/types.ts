@@ -158,8 +158,12 @@ export type RuleScope = 'file' | 'theme';
 export interface FileScope {
   /** The paths of an upload tree this rule reads (`sections/hero--a.liquid`, `assets/theme.js`). */
   accepts: (path: string) => boolean;
-  /** The findings for one accepted file, as a function of its bytes, its path and the check's inputs (slug, root, first-party). */
-  run: (context: ThemeContext, path: string) => Finding[];
+  /**
+   * The findings for one accepted file, as a function of `source` (its bytes, read once by the caller), its path and the
+   * check's inputs (slug, root, first-party). It never reads the file again, so a caller that keys the findings by the
+   * sha of `source` has the sha and the findings of one snapshot.
+   */
+  run: (context: ThemeContext, path: string, source: string) => Finding[];
 }
 
 export interface Rule {
@@ -169,7 +173,7 @@ export interface Rule {
   /** Render rules import theme modules and are slow — `--static` skips them. */
   kind: 'static' | 'render';
   /** Declared by every rule (a test fails one that is not); an undeclared rule is run as `theme`. */
-  scope: RuleScope;
+  scope?: RuleScope;
   /** Present exactly on `file`-scope rules. */
   file?: FileScope;
   run: (context: ThemeContext) => Finding[] | Promise<Finding[]>;

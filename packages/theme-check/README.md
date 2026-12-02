@@ -266,13 +266,15 @@ await checkUploadedFiles('upload', [], memo);                          // a fres
 await checkUploadedFiles('upload', ['sections/hero--a.liquid'], memo); // after one save
 ```
 
-`checkUploadedFiles(dir, changed, memo, options)` returns what `checkUploadedTheme` returns, in the same order, from less work. `file` rules run only on the paths in `changed` (and on any file the memo holds no findings for); the findings of every other file come from the memo, keyed by the sha256 of the file. Every `theme` rule runs again over the whole tree, reading parse trees from `memo.parsed`, so a run parses only the files that changed. `changed` lists the paths added, edited or deleted since the run that last filled the memo; a file that is not listed is trusted to be what it was.
+`checkUploadedFiles(dir, changed, memo, options)` returns what `checkUploadedTheme` returns, in the same order, from less work. It reads every file once, in that run, and hashes those bytes (sha256): the sha and the findings for a file come from one snapshot. `file` rules run only on a file whose bytes the memo holds no findings for; every other file's findings come from the memo. Every `theme` rule runs again over the whole tree, reading parse trees from `memo.parsed`, so a run parses only the files that changed.
 
-The result adds `fileRuns` (`{ made, reused }`). The memo is plain data (`inputs`, `shas`, `files`) except `parsed`, which holds parse trees in memory: store the rest, leave `parsed` out. A memo is valid only for the version of the package that filled it, and it empties itself when the check's inputs change (the theme's slug, how a file is named in a finding).
+`changed` (the paths added, edited or deleted since the last run) is a hint the result never depends on: a wrong or empty list gives the same findings as a cold check. The result adds `fileRuns` (`{ made, reused }`).
 
-A test holds the two checks equal on every Queek theme and a set of single-file edits (`test/incremental-parity.test.ts`).
+The memo is plain data (`inputs`, `files`) except `parsed`, which holds parse trees in memory: store the rest, leave `parsed` out. It empties itself when its `inputs` differ: this package's version and rule set, the theme's slug, or how a file is named in a finding. Its findings are returned as they are, so **a memo is trusted data**: a service builds the tree and the memo itself, from the files it received, and never accepts a memo, a findings list or a sha map from a client. One memo serves one run at a time; checks that overlap each get their own memo, or are queued.
 
-No rule reads the bytes of an image or a font, only its name and size (`BINARY_ASSET` lists the extensions): a tree that keeps those files as zeros of the same size checks the same. The one exception is a file a `<link rel="stylesheet">` names, which `liquid/css-scoped` reads as CSS.
+A test holds the two checks equal on every Queek theme and a set of single-file edits, with a wrong `changed` list, and across a stored memo (`test/incremental-parity.test.ts`).
+
+No rule reads the bytes of an image or a font, only its name and size (`BINARY_ASSET` lists the extensions): a tree that keeps those files as zeros of the same size checks the same. `liquid/css-scoped` reads a stylesheet only when its name ends in `.css`, and reports a `<link rel="stylesheet">` to any other file as one it cannot read.
 
 ### `upload/files`
 

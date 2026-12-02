@@ -325,10 +325,7 @@ function scriptRule(id: string, summary: string, check: (context: ThemeContext, 
     scope: 'file',
     file: {
       accepts: (path) => path.startsWith('assets/') && SCRIPT_EXTENSION.test(path),
-      run(context, path) {
-        const source = context.read(path);
-        return source === null ? [] : check(context, scriptOf({ path, source }, parseMemoOf(context)));
-      },
+      run: (context, path, source) => check(context, scriptOf({ path, source }, parseMemoOf(context))),
     },
     run: (context) => scriptsOf(liquidTheme(context)).flatMap((script) => check(context, script)),
   };

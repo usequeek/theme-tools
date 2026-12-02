@@ -1,5 +1,5 @@
 import type { Finding, Rule, ThemeContext } from '../types.js';
-import { liquidFileAt, liquidTheme, type LiquidFile } from './source.js';
+import { liquidFileOf, liquidTheme, type LiquidFile } from './source.js';
 
 /** `layout/`, `sections/`, `snippets/` and `templates/` files: what `liquidPaths` lists. */
 export const LIQUID_PATH = /^(?:layout|sections|snippets|templates)\/[^/.][^/]*\.liquid$/;
@@ -19,10 +19,7 @@ export function liquidFileRule(id: string, summary: string, check: (context: The
     scope: 'file',
     file: {
       accepts: (path) => LIQUID_PATH.test(path),
-      run(context, path) {
-        const file = liquidFileAt(context, path);
-        return file ? checked(context, file) : [];
-      },
+      run: (context, path, source) => checked(context, liquidFileOf(context, path, source)),
     },
     run: (context) => liquidTheme(context).files.flatMap((file) => checked(context, file)),
   };
