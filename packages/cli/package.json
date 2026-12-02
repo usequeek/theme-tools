@@ -1,7 +1,7 @@
 {
   "name": "@usequeek/cli",
   "version": "0.17.3",
-  "description": "The Queek developer CLI: themes (queek theme …) and installable apps (queek app …, queek auth login).",
+  "description": "The Queek CLI: your stores and Queek tools from the terminal (queek stores, queek call …), themes (queek theme …) and installable apps (queek app …, queek auth login).",
   "license": "MIT",
   "author": "Queekx Technology LTD",
   "type": "module",
@@ -51,6 +51,9 @@
       "app:review": {
         "description": "Talk to the reviewer about a version."
       },
+      "store": {
+        "description": "Choose which of your stores the terminal commands use."
+      },
       "dev-store": {
         "description": "Your dev stores: list, create, fill with test data."
       }
@@ -70,6 +73,7 @@
   },
   "dependencies": {
     "@clack/prompts": "^1.8.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@oclif/core": "^5.0.0",
     "@oclif/plugin-warn-if-update-available": "^4.0.0",
     "@usequeek/create-app": "workspace:^",

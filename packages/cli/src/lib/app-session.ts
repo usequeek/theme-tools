@@ -1,8 +1,11 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { ApiError, DeniedError, DeveloperApi, LoginNeededError, type AuthContext, type TokenPair } from './app-api.js';
 import {
+  LOGIN_SCOPE,
   apiBase,
   automationToken,
   readSession,
@@ -11,6 +14,33 @@ import {
   writeSession,
   type CliSession,
 } from './app-auth.js';
+/**
+ * Whether this shell can plausibly open a browser the person can see. False
+ * in sandboxes and CI-like shells (no TTY, CI set, SSH without a display, no
+ * opener installed), where the device code is the right default. Pure over
+ * its inputs so it is testable.
+ */
+export function canOpenBrowser(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  tty: boolean = Boolean(process.stdin.isTTY && process.stdout.isTTY),
+  hasCommand: (name: string) => boolean = commandOnPath,
+): boolean {
+  if (!tty) return false;
+  if (env.CI !== undefined && env.CI !== '' && env.CI !== 'false' && env.CI !== '0') return false;
+  if (env.BROWSER === 'none') return false;
+  if (platform === 'win32') return true;
+  if (env.SSH_CONNECTION || env.SSH_TTY) return false;
+  if (platform === 'darwin') return true;
+  if (!env.DISPLAY && !env.WAYLAND_DISPLAY) return false;
+  return hasCommand('xdg-open');
+}
+
+function commandOnPath(name: string): boolean {
+  const dirs = (process.env.PATH ?? '').split(delimiter).filter((dir) => dir !== '');
+  return dirs.some((dir) => existsSync(join(dir, name)));
+}
+
 /**
  * Open a URL in the person's browser (the OAuth approve step). Platform
  * opener via stdlib only — no extra dependency, no headless guessing.
@@ -102,7 +132,7 @@ export async function browserLogin(api: DeveloperApi, base: string, io: FlowIO):
   authorize.searchParams.set('client_id', 'cli');
   authorize.searchParams.set('redirect_uri', redirectUri);
   authorize.searchParams.set('response_type', 'code');
-  authorize.searchParams.set('scope', 'developer-cli');
+  authorize.searchParams.set('scope', LOGIN_SCOPE);
   authorize.searchParams.set('code_challenge', challenge);
   authorize.searchParams.set('code_challenge_method', 'S256');
   authorize.searchParams.set('state', state);
@@ -192,21 +222,37 @@ export async function resolveSession(options: SessionOptions): Promise<{ api: De
   }
 
   const api = new DeveloperApi(base);
+  return { api: withSession(api, await currentSession(api, base, options)), kind: 'user' };
+}
+
+/**
+ * The person's session: the stored one when fresh, refreshed when stale
+ * (one attempt), otherwise a new sign-in.
+ */
+async function currentSession(api: DeveloperApi, base: string, options: SessionOptions): Promise<CliSession> {
   const found = await readSession();
   if (found && !sessionExpired(found.session)) {
     options.debug(`auth: session (${found.source})`);
-    return { api: withSession(api, found.session), kind: 'user' };
+    return found.session;
   }
   if (found) {
-    // Stale session: one refresh attempt before falling through to login.
     try {
-      const fresh = await refreshSession(api, found.session);
-      return { api: withSession(api, fresh), kind: 'user' };
+      return await refreshSession(api, found.session);
     } catch (error) {
       options.debug(`auth: refresh refused (${(error as Error).message}); signing in.`);
     }
   }
   return signIn(api, base, options);
+}
+
+/**
+ * The bearer for the merchant MCP: always the person's own session, never the
+ * CI automation token (that one acts for a single app). Same refresh and
+ * sign-in rules as every other command.
+ */
+export async function resolveTokens(options: SessionOptions): Promise<TokenSource> {
+  const api = new DeveloperApi(apiBase());
+  return sessionTokens(api, await currentSession(api, apiBase(), options));
 }
 
 /**
@@ -242,30 +288,47 @@ export async function refreshSession(api: DeveloperApi, session: CliSession): Pr
   return fresh;
 }
 
-function withSession(api: DeveloperApi, initial: CliSession): DeveloperApi {
+/** A live bearer for the person's session: refreshed before it dies, and on demand after a 401. */
+export interface TokenSource {
+  token: () => Promise<string>;
+  refresh: () => Promise<string>;
+  /** The scopes the stored session was granted (empty when the server did not say). */
+  scope: () => string;
+}
+
+function sessionTokens(api: DeveloperApi, initial: CliSession): TokenSource {
   let current = initial;
-  const getAuth = async (): Promise<AuthContext> => {
-    if (sessionExpired(current)) current = await refreshSession(api, current);
-    return { token: current.access_token, kind: 'user' };
-  };
-  return new DeveloperApi(apiBase(), {
-    getAuth,
-    onRefresh: async (): Promise<string> => {
+  return {
+    token: async (): Promise<string> => {
+      if (sessionExpired(current)) current = await refreshSession(api, current);
+      return current.access_token;
+    },
+    refresh: async (): Promise<string> => {
       current = await refreshSession(api, current);
       return current.access_token;
     },
+    scope: () => current.scope,
+  };
+}
+
+function withSession(api: DeveloperApi, initial: CliSession): DeveloperApi {
+  const tokens = sessionTokens(api, initial);
+  return new DeveloperApi(apiBase(), {
+    getAuth: async (): Promise<AuthContext> => ({ token: await tokens.token(), kind: 'user' }),
+    onRefresh: tokens.refresh,
   });
 }
 
-async function signIn(api: DeveloperApi, base: string, options: SessionOptions): Promise<{ api: DeveloperApi; kind: 'user' }> {
+async function signIn(api: DeveloperApi, base: string, options: SessionOptions): Promise<CliSession> {
   const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
   if (!interactive) {
     throw new LoginNeededError(
-      'Not logged in and this shell is not interactive — set QUEEK_APP_AUTOMATION_TOKEN (CI) or run `queek auth login` where a browser opens.',
+      'Not logged in and this shell is not interactive — set QUEEK_APP_AUTOMATION_TOKEN (CI) or run `queek auth login` (it uses a device code here).',
     );
   }
-  const useDevice = options.noBrowser;
-  if (!useDevice) {
+  if (options.noBrowser || !canOpenBrowser()) {
+    await deviceLogin(api, options);
+  } else {
     try {
       await browserLogin(api, base, options);
     } catch (error) {
@@ -274,10 +337,8 @@ async function signIn(api: DeveloperApi, base: string, options: SessionOptions):
       options.logError(`Browser login did not complete (${(error as Error).message}); falling back to the device code.`);
       await deviceLogin(api, options);
     }
-  } else {
-    await deviceLogin(api, options);
   }
   const saved = await readSession();
   if (!saved) throw new LoginNeededError('Sign-in finished but no session was stored — run `queek auth login` again.');
-  return { api: withSession(api, saved.session), kind: 'user' };
+  return saved.session;
 }

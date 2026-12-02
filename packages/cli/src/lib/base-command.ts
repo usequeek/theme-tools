@@ -1,4 +1,6 @@
 import { Command, Flags } from '@oclif/core';
+import { failure } from './app-api.js';
+import type { FlowIO } from './app-session.js';
 
 /**
  * What `check` and `package` share: the `--json` flag (the command's return
@@ -31,4 +33,15 @@ export abstract class BaseCommand extends Command {
   protected override debug: (line: string) => void = (line: string): void => {
     if (this.verboseOn) process.stderr.write(`[debug] ${line}\n`);
   };
+
+  /** The log/stderr/debug triple the sign-in and MCP helpers take. */
+  protected flowIO(): FlowIO {
+    return { log: (line) => this.log(line), logError: (line) => this.logToStderr(line), debug: (line) => this.debug(line) };
+  }
+
+  /** Print a failed call's message and exit (2 when the person must log in first). */
+  protected failWith(error: unknown): never {
+    const { message, exit } = failure(error);
+    return this.error(message, { exit });
+  }
 }
