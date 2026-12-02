@@ -17,6 +17,9 @@ import { join } from 'node:path';
 import type { VocabularyView } from '../utils/business-vocabulary.js';
 import { readThemeConfig, themeRowKeys, type ThemeRowConfig } from './row.js';
 
+// The image readers the registry's art keys come from: the one implementation, shared by everything that reads a demo store.
+export { classifyRef, collectImageRefs, collectRefs, collectUnknownRefs, demoPages, foreignImageRefs, isOwnedImageRef, THEME_ASSET_PREFIX, variantImagesOf, type DemoPage, type DemoRef, type RefKind } from '../utils/theme-demo-images.js';
+
 export interface LiquidSchemaSetting {
   id: string;
   type: string;
@@ -124,12 +127,15 @@ export function readLiquidTheme(themeDir: string, slug: string, options: LiquidR
   const templates = existsSync(join(themeDir, 'templates'))
     ? readdirSync(join(themeDir, 'templates')).filter((file) => file.endsWith('.liquid')).map((file) => file.replace(/\.liquid$/, '')).sort()
     : [];
+  // The variants a theme implements are the section files it ships (and the core variants it declares): the scopes and their ids, sorted.
+  const implemented = Object.fromEntries(Object.keys(scoped).sort().map((scope) => [scope, scoped[scope].map((variant) => variant.id as string).sort()]));
   const manifest: LiquidThemeFiles['manifest'] = {
     name: info.theme_name as string,
     slug: (info.theme_slug as string) ?? slug,
     description: info.description as string,
     version: info.theme_version as string,
     variants: scoped,
+    implemented_variants: implemented,
     ...(info.fields_contract ? { fields_contract: info.fields_contract } : {}),
     ...(info.features ? { features: info.features } : {}),
     ...(info.language_switcher ? { languageSwitcher: info.language_switcher } : {}),

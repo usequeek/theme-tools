@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { bundledVocabularyView, servicesServedBy, type VocabularyView } from '../utils/business-vocabulary.js';
 import { variantImagesOf } from '../utils/theme-demo-images.js';
 import { PRIMARY_DEMO_ID, demoFilePath } from '../utils/theme-demos.js';
-import { designIndexEntry, designParam, designsOf, hasGallery, type ThemeDesignsConfig } from '../utils/theme-designs.js';
+import { designIndexEntry, designParam, designsOf, hasGallery, type ThemeDesign, type ThemeDesignsConfig } from '../utils/theme-designs.js';
 import { screenshotFile, screenshotUrl } from '../utils/theme-templates.js';
 import { UPLOAD_CONFIG_FILE } from './registry.js';
 
@@ -17,6 +17,30 @@ import { UPLOAD_CONFIG_FILE } from './registry.js';
 export interface ThemeRowConfig extends ThemeDesignsConfig {
   tags?: unknown;
   rank?: unknown;
+}
+
+/**
+ * One design of the theme as a listing card reads it: the registry's own names for the fields it shares (`label`,
+ * `description`, `for`, `preview_url`, `preview_image`), and `screenshot_file`, the screenshot's path inside the theme.
+ * Compositions and demo art are the demo store's (`ThemeDemoSource`), not listing data.
+ */
+export interface ThemeDesignListing {
+  id: string;
+  /** The template's key (`food`); null only for a main design that declares none. */
+  template: string | null;
+  /** The business the template is dressed as (`Restaurant & kitchen`): the card's industry. */
+  template_label: string;
+  design_index: number;
+  /** What tells the design from its template's others; null when it names none. */
+  design_label: string | null;
+  /** The design's name: the template label, or `template — design` on every design of a template with more than one. */
+  label: string;
+  /** The businesses the template is for, in the vocabulary of `business-vocabulary.json`. */
+  for: string[];
+  description: string | null;
+  preview_url: string;
+  preview_image: string | null;
+  screenshot_file: string;
 }
 
 export interface ThemeRowKeys {
@@ -29,6 +53,8 @@ export interface ThemeRowKeys {
   preview_image: string | null;
   /** `{type}/{variant}` → the demo art, from `demo.json`; absent when the demo has none. */
   variant_images?: Record<string, string[]>;
+  /** Every design, the main one (`demo.json`) first, then `demos[]` order. */
+  demos: ThemeDesignListing[];
 }
 
 /** The twin (`theme.config.json`) of a theme folder, or null when it is missing or is not a JSON object. */
@@ -53,14 +79,33 @@ function readJson(path: string): unknown {
 export function themeRowKeys(themeDir: string, slug: string, config: ThemeRowConfig, vocabulary: VocabularyView = bundledVocabularyView): ThemeRowKeys {
   const designs = designsOf(config);
   const index = designIndexEntry(config);
-  const file = screenshotFile(PRIMARY_DEMO_ID, (relative) => existsSync(join(themeDir, relative)));
+  const exists = (relative: string): boolean => existsSync(join(themeDir, relative));
+  const gallery = hasGallery(index);
+  const listing = (design: ThemeDesign): ThemeDesignListing => {
+    const file = screenshotFile(design.id, exists);
+    return {
+      id: design.id,
+      template: design.template,
+      template_label: design.templateLabel,
+      design_index: design.designIndex,
+      design_label: design.designLabel,
+      label: design.label,
+      for: design.for,
+      description: design.description,
+      preview_url: `/${designParam(slug, design.id, index.main, gallery)}`,
+      preview_image: exists(file) ? screenshotUrl(slug, readFileSync(join(themeDir, file)), file) : null,
+      screenshot_file: file,
+    };
+  };
+  const demos = designs.map(listing);
   const variantImages = variantImagesOf(readJson(demoFilePath(themeDir, PRIMARY_DEMO_ID)));
   return {
     tags: Array.isArray(config.tags) ? config.tags.filter((tag): tag is string => typeof tag === 'string') : [],
     categories: servicesServedBy(designs.flatMap((design) => design.for), vocabulary),
     rank: typeof config.rank === 'number' ? config.rank : 0,
-    preview_url: `/${designParam(slug, PRIMARY_DEMO_ID, index.main, hasGallery(index))}`,
-    preview_image: existsSync(join(themeDir, file)) ? screenshotUrl(slug, readFileSync(join(themeDir, file)), file) : null,
+    preview_url: demos[0].preview_url,
+    preview_image: demos[0].preview_image,
     ...(variantImages ? { variant_images: variantImages } : {}),
+    demos,
   };
 }

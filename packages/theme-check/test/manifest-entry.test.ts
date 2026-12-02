@@ -33,7 +33,7 @@ function runtimeImports(file: string, seen = new Set<string>(), packages = new S
 
 describe('@usequeek/theme-check/manifest', () => {
   it('exports the reader the package root exports, the same functions', () => {
-    for (const name of ['readLiquidTheme', 'isLiquidTheme', 'liquidClientMeta', 'readSectionSchema', 'fieldsOf', 'variantOf'] as const) {
+    for (const name of ['readLiquidTheme', 'isLiquidTheme', 'liquidClientMeta', 'readSectionSchema', 'fieldsOf', 'variantOf', 'classifyRef', 'collectImageRefs', 'collectRefs', 'collectUnknownRefs', 'demoPages', 'foreignImageRefs', 'isOwnedImageRef', 'variantImagesOf'] as const) {
       expect(entry[name], name).toBe(pkg[name]);
     }
   });

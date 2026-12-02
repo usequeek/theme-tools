@@ -200,16 +200,28 @@ export function foreignImageRefs(node: unknown): string[] {
   return [...new Set(collectImageRefs(node).filter((ref) => !isOwnedImageRef(ref)))];
 }
 
-interface DemoPage {
+export interface DemoPage {
   slug?: string;
   content?: Array<{ type?: unknown; variant?: unknown } | null>;
 }
 
-/** A demo store's pages, whether `pages` is a list (each with a slug) or a map keyed by slug. */
-function demoPages(demo: unknown): DemoPage[] {
+/**
+ * A demo store's pages, each with the slug it is addressed by: `pages` as a list (a page with no slug is no page) or as a map
+ * keyed by slug (a page that names no slug of its own takes its key). The one reading the registry's compositions and
+ * `variant_images` share.
+ */
+export function demoPages(demo: unknown): Array<{ slug: string; page: DemoPage }> {
   const pages = (demo as { pages?: unknown } | null)?.pages;
-  if (Array.isArray(pages)) return pages.filter((page): page is DemoPage => !!page && typeof page === 'object');
-  if (pages && typeof pages === 'object') return Object.values(pages).filter((page): page is DemoPage => !!page && typeof page === 'object');
+  if (Array.isArray(pages)) {
+    return pages
+      .filter((page): page is DemoPage => !!page && typeof page === 'object')
+      .flatMap((page) => (typeof page.slug === 'string' && page.slug ? [{ slug: page.slug, page }] : []));
+  }
+  if (pages && typeof pages === 'object') {
+    return Object.entries(pages as Record<string, unknown>)
+      .filter((entry): entry is [string, DemoPage] => !!entry[1] && typeof entry[1] === 'object')
+      .map(([key, page]) => ({ slug: typeof page.slug === 'string' && page.slug ? page.slug : key, page }));
+  }
   return [];
 }
 
@@ -221,7 +233,7 @@ function demoPages(demo: unknown): DemoPage[] {
  */
 export function variantImagesOf(demo: unknown): Record<string, string[]> | undefined {
   const images = new Map<string, string[]>();
-  for (const page of demoPages(demo)) {
+  for (const { page } of demoPages(demo)) {
     for (const section of Array.isArray(page.content) ? page.content : []) {
       if (!section || typeof section.type !== 'string') continue;
       const urls = collectImageRefs(section);

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createJiti } from 'jiti';
 import { describe, expect, it } from 'vitest';
 import { readLiquidTheme, variantImagesOf, servicesServedBy } from '../src/index.js';
+import { demoPages } from '../src/liquid/manifest.js';
 import { theme } from './liquid-helpers.js';
 
 /**
@@ -78,14 +79,35 @@ describe('readLiquidTheme: the keys of the theme row', () => {
   it('emits none of them for a theme with no config, and takes the config it is given when the folder holds only theme.config.ts', () => {
     const dir = theme();
     const bare = readLiquidTheme(dir, 'demo').manifest;
-    for (const key of ['tags', 'rank', 'categories', 'preview_url', 'preview_image', 'variant_images']) expect(bare).not.toHaveProperty(key);
+    for (const key of ['tags', 'rank', 'categories', 'preview_url', 'preview_image', 'variant_images', 'demos']) expect(bare).not.toHaveProperty(key);
     expect(readLiquidTheme(dir, 'demo', { config: TWIN }).manifest).toMatchObject({ tags: ['light', 'warm'], rank: 3, categories: ['fashion', 'beauty-cosmetics'] });
+  });
+
+  it('lists every design as a card reads it, the main one first, with the registry\'s own names', () => {
+    const sha = createHash('sha256').update('another screenshot').digest('hex').slice(0, 16);
+    const demos = read({ 'theme.jpg': SHOT, 'demos/beauty.jpg': 'another screenshot' }).demos as Array<Record<string, unknown>>;
+    expect(demos.map((design) => design.id)).toEqual(['default', 'beauty']);
+    expect(demos[0]).toMatchObject({ template: 'fashion', template_label: 'Fashion', design_index: 1, design_label: null, label: 'Fashion', for: ['fashion', 'womens-fashion'], description: 'x', preview_url: '/demo~fashion', screenshot_file: 'theme.jpg' });
+    expect(demos[1]).toMatchObject({ template: 'beauty', label: 'Beauty', preview_url: '/demo~beauty', screenshot_file: 'demos/beauty.jpg', preview_image: `https://media.usequeek.com/theme-assets/demo/${sha}.jpg` });
+    expect(read().demos).toEqual(expect.arrayContaining([expect.objectContaining({ preview_image: null })]));
+  });
+
+  it('lists the variants a theme implements: its section files and core variants, scope and ids sorted', () => {
+    const { implemented_variants: implemented, variants } = read();
+    expect(Object.keys(implemented as object)).toEqual(Object.keys(variants).sort());
+    for (const [scope, ids] of Object.entries(implemented as Record<string, string[]>)) expect(ids, scope).toEqual(variants[scope].map((variant) => variant.id as string).sort());
+  });
+
+  it('reads the pages of a demo store as a list (a page with no slug is no page) or as a map (the key stands in)', () => {
+    expect(demoPages({ pages: [{ slug: 'home' }, { title: 'no slug' }, null] }).map((entry) => entry.slug)).toEqual(['home']);
+    expect(demoPages({ pages: { home: { slug: 'start' }, about: {} } }).map((entry) => entry.slug)).toEqual(['start', 'about']);
+    expect(demoPages({})).toEqual([]);
   });
 
   it('leaves what the section schemas and theme_info say as they were', () => {
     const dir = theme({ 'theme.config.json': JSON.stringify(TWIN) });
     const withRow = readLiquidTheme(dir, 'demo').manifest;
-    const { tags: _t, rank: _r, categories: _c, preview_url: _u, preview_image: _i, variant_images: _v, ...rest } = withRow;
+    const { tags: _t, rank: _r, categories: _c, preview_url: _u, preview_image: _i, variant_images: _v, demos: _d, ...rest } = withRow;
     expect(rest).toEqual(readLiquidTheme(dir, 'demo', { config: null }).manifest);
     expect(Object.keys(rest.variants).length).toBeGreaterThan(0);
   });
@@ -105,21 +127,37 @@ describe("Queek's own themes: the row keys read from the theme's files equal tod
     return;
   }
 
+  // Required runs prove variant_images against the registry the storefront serves, not against the reader itself.
+  it.runIf(REQUIRED)('has the live registry to compare variant_images with', () => {
+    expect(ENRICHED, 'QUEEK_REGISTRY_ENRICHED=<a /api/theme-registry snapshot>').toBeDefined();
+  });
+
   it('covers every theme the registry lists', () => {
     expect(names).toEqual(registry.map((entry) => entry.slug as string).sort());
   });
 
+  const DESIGN_KEYS = ['id', 'template', 'template_label', 'design_index', 'design_label', 'label', 'for', 'description', 'preview_url', 'preview_image'];
+
   names.forEach((slug) => {
-    it(`${slug}: tags, rank, categories and preview equal registry.json${enriched ? ', variant_images equals the live registry' : ''}`, async () => {
+    it(`${slug}: tags, rank, categories, preview, designs and implemented variants equal registry.json${enriched ? ', variant_images equals the live registry' : ''}`, async () => {
       const dir = join(THEMES_DIR, slug);
       const jiti = createJiti(join(dir, 'theme.config.ts'), { moduleCache: false, fsCache: false, interopDefault: true });
       const config = await jiti.import<Record<string, unknown>>(join(dir, 'theme.config.ts'), { default: true });
       const { manifest } = readLiquidTheme(dir, slug, { config });
       const published = registry.find((entry) => entry.slug === slug) as Entry;
-      for (const key of ['tags', 'rank', 'categories', 'preview_url', 'preview_image']) expect(manifest[key], `${slug} ${key}`).toEqual(published[key]);
+      for (const key of ['tags', 'rank', 'categories', 'preview_url', 'preview_image', 'implemented_variants']) expect(manifest[key], `${slug} ${key}`).toEqual(published[key]);
+      const designs = manifest.demos as Array<Record<string, unknown>>;
+      const publishedDesigns = published.demos as Array<Record<string, unknown>>;
+      expect(designs.map((design) => design.id)).toEqual(publishedDesigns.map((design) => design.id));
+      designs.forEach((design, at) => {
+        for (const key of DESIGN_KEYS) expect(design[key], `${slug}~${design.id} ${key}`).toEqual(publishedDesigns[at][key]);
+      });
+      // What the check service stores is this entry: the backend refuses a registry over 256 KB (UploadedThemeRegistry::MAX_BYTES).
+      const bytes = Buffer.byteLength(JSON.stringify(manifest));
+      console.log(`[registry size] ${slug}: ${bytes} bytes`);
+      expect(bytes, `${slug} registry bytes`).toBeLessThan(256 * 1024);
       const live = enriched?.find((entry) => entry.slug === slug);
       if (live) expect(manifest.variant_images, `${slug} variant_images`).toEqual(live.variant_images);
-      expect(manifest.variant_images, `${slug} variant_images`).toEqual(variantImagesOf(JSON.parse(readFileSync(join(dir, 'demo.json'), 'utf8'))));
     });
   });
 });
