@@ -202,7 +202,7 @@ export function foreignImageRefs(node: unknown): string[] {
 
 export interface DemoPage {
   slug?: string;
-  content?: Array<{ type?: unknown; variant?: unknown } | null>;
+  content?: Array<{ type?: unknown; variant?: unknown; data?: unknown } | null>;
 }
 
 /**
