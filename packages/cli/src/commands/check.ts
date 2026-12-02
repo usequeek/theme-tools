@@ -1,4 +1,5 @@
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { Flags } from '@oclif/core';
 import {
@@ -16,13 +17,28 @@ import {
   type CheckResult,
 } from '@usequeek/theme-check';
 import { BaseCommand } from '../lib/base-command.js';
+import { liquidProjectDir, packageAndCheck } from '../lib/liquid-check.js';
 import { resolveProject, type Project } from '../lib/project.js';
 import { resolveCommandVocabulary, vocabularyFlags } from '../lib/vocabulary.js';
+
+interface CheckFlags {
+  path: string;
+  init: boolean;
+  vocabulary?: string;
+  offline?: boolean;
+}
+interface Checked {
+  result: CheckResult;
+  timings: Array<[string, number]>;
+}
+interface Initialised {
+  initialised: string;
+}
 
 export default class Check extends BaseCommand {
   static override summary = 'Check your theme against the Queek theme contract.';
 
-  static override description = `Runs the same rules Queek runs when you submit, except the few that need Queek's side (they are listed at the end of the report). Errors block submission; warnings are advice.
+  static override description = `Runs the same rules Queek runs when you submit, except the few that need Queek's side (they are listed at the end of the report). Errors block submission; warnings are advice. A Liquid theme is packaged first and the packaged files are checked, exactly as Queek checks your upload.
 
 Exit codes: 0 when nothing is at or above the fail level (errors by default, or warnings too with --fail-level warning); 1 when something is; 2 when the check could not run (bad path, bad flag, unreadable config).
 
@@ -48,6 +64,45 @@ With --init, writes a starter ${CONFIG_FILE_NAME} in the project instead of chec
     const { flags } = await this.parse(Check);
     this.setVerbose(flags.verbose as boolean | undefined);
 
+    const liquidDir = liquidProjectDir(flags.path);
+    const checked = liquidDir === null ? await this.checkReactTheme(flags) : await this.checkLiquidTheme(liquidDir, flags);
+    if ('initialised' in checked) {
+      if ((flags as { json?: boolean }).json) return { file: relative(process.cwd(), checked.initialised) };
+      this.log(`Wrote ${checked.initialised}`);
+      return;
+    }
+    let result = checked.result;
+
+    if (flags.quiet) result = { ...result, findings: result.findings.filter((finding) => levelOf(finding) === 'error') };
+
+    for (const [rule, ms] of checked.timings) this.debug(`rule ${rule}: ${ms}ms`);
+
+    const { errors, warnings } = summarize(result.findings);
+    const failed = errors > 0 || (flags['fail-level'] === 'warning' && warnings > 0);
+
+    if ((flags as { json?: boolean }).json) {
+      // `this.exit(1)` throws before oclif prints the return value, so set
+      // the code directly and return the report for `--json` to print.
+      if (failed) process.exitCode = 1;
+      return jsonReport(result) as unknown as Record<string, unknown>;
+    }
+
+    const color = process.stdout.isTTY === true && !process.env.NO_COLOR && process.env.TERM !== 'dumb';
+    const output = flags.format === 'json' ? formatJson(result) : flags.format === 'github-actions' ? formatGithubActions(result) : formatStylish(result, { color });
+    if (output) this.log(output);
+    // The command's send-off, not the library's format: the stylish report
+    // for people ends with the guides link (never the machine formats).
+    if (flags.format === 'stylish') this.log('Guides: https://docs.usequeek.com/docs/themes/checks');
+
+    // process.exitCode, not this.exit(1): oclif's error path calls
+    // process.exit without flushing, which truncates piped reports past ~8K
+    // (spawnSync callers then JSON.parse a cut string). Returning lets node
+    // flush stdout on natural exit — the --json flag above does the same.
+    if (failed) process.exitCode = 1;
+  }
+
+  /** A React theme: the repo-mode check on its source, `.queek-theme.yml` applied (or `--init` writes it). */
+  private async checkReactTheme(flags: CheckFlags): Promise<Checked | Initialised> {
     let project: Project;
     try {
       project = resolveProject(flags.path);
@@ -63,9 +118,7 @@ With --init, writes a starter ${CONFIG_FILE_NAME} in the project instead of chec
         this.error(`${CONFIG_FILE_NAME} already exists at ${target}; leaving it unchanged.`, { exit: 2 });
       }
       writeFileSync(target, renderInitConfig());
-      if ((flags as { json?: boolean }).json) return { file: relative(process.cwd(), target) };
-      this.log(`Wrote ${target}`);
-      return;
+      return { initialised: target };
     }
 
     const timings: Array<[string, number]> = [];
@@ -93,31 +146,25 @@ With --init, writes a starter ${CONFIG_FILE_NAME} in the project instead of chec
       this.error((error as Error).message, { exit: 2 });
     }
 
-    if (flags.quiet) result = { ...result, findings: result.findings.filter((finding) => levelOf(finding) === 'error') };
+    return { result, timings };
+  }
 
-    for (const [rule, ms] of timings) this.debug(`rule ${rule}: ${ms}ms`);
-
-    const { errors, warnings } = summarize(result.findings);
-    const failed = errors > 0 || (flags['fail-level'] === 'warning' && warnings > 0);
-
-    if ((flags as { json?: boolean }).json) {
-      // `this.exit(1)` throws before oclif prints the return value, so set
-      // the code directly and return the report for `--json` to print.
-      if (failed) process.exitCode = 1;
-      return jsonReport(result) as unknown as Record<string, unknown>;
+  /**
+   * A Liquid theme: package it, then run the check Queek's check service runs (`checkUploadedTheme`) on the packaged
+   * files. No `.queek-theme.yml`: the service applies none, so the verdict cannot differ from it.
+   */
+  private async checkLiquidTheme(themeDir: string, flags: CheckFlags): Promise<Checked | Initialised> {
+    if (flags.init) this.error(`${CONFIG_FILE_NAME} is not read for a Liquid theme: the check is the one Queek runs on your upload, with its own levels.`, { exit: 2 });
+    this.debug(`liquid theme: ${themeDir}`);
+    const work = mkdtempSync(join(tmpdir(), 'queek-theme-check-'));
+    try {
+      const { packaged, result } = await packageAndCheck({ themeDir, outDir: join(work, 'package') });
+      this.debug(`packaged ${packaged.files} files, ${packaged.bytes} bytes`);
+      return { result, timings: [] };
+    } catch (error) {
+      this.error((error as Error).message, { exit: 2 });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
     }
-
-    const color = process.stdout.isTTY === true && !process.env.NO_COLOR && process.env.TERM !== 'dumb';
-    const output = flags.format === 'json' ? formatJson(result) : flags.format === 'github-actions' ? formatGithubActions(result) : formatStylish(result, { color });
-    if (output) this.log(output);
-    // The command's send-off, not the library's format: the stylish report
-    // for people ends with the guides link (never the machine formats).
-    if (flags.format === 'stylish') this.log('Guides: https://docs.usequeek.com/docs/themes/checks');
-
-    // process.exitCode, not this.exit(1): oclif's error path calls
-    // process.exit without flushing, which truncates piped reports past ~8K
-    // (spawnSync callers then JSON.parse a cut string). Returning lets node
-    // flush stdout on natural exit — the --json flag above does the same.
-    if (failed) process.exitCode = 1;
   }
 }

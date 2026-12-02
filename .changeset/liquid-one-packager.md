@@ -1,0 +1,5 @@
+---
+"@usequeek/cli": patch
+---
+
+One packager for a Liquid theme. `queek theme package` and `queek theme check` on a Liquid project (`layout/theme.liquid` + `sections/`) package the theme the way Queek's own storefront does, then check the packaged files with `checkUploadedTheme`, the check Queek's service runs on an upload. The package is the upload tree: the stylesheet is the `build.styles` files of `theme.config.json` (default `fonts/fonts.css`, `assets/theme.css`) in order, each `url()` naming a font or asset rewritten to its sha256 name; `assets/theme.js` is bundled to one ES module (its `assets/js/*` imports inlined; anything else fails); `theme.config.json` loses `build`, and its `version` must equal `theme_info.theme_version`. `queek theme package --json` lists the `path → sha256` map of the zip. The packager is exported as `@usequeek/cli/liquid-package` (`packageLiquidTheme` returns the map and a state that lets the next run rebuild only the stylesheet or script whose inputs changed). `esbuild` is a dependency, pinned to 0.27.4.

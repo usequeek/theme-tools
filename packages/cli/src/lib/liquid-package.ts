@@ -1,0 +1,302 @@
+/**
+ * The ONE packager of a Liquid theme: the source tree becomes the tree an upload holds (what Queek's check service
+ * unpacks, checks and stores by sha256). `queek theme package`, `queek theme check` and Queek's own storefront script
+ * (`storefront:publish-theme` packages the nine stored themes through it) all call this, so a developer's package and
+ * Queek's own can never differ.
+ *
+ * The tree (flat contract folders, plain names, no code but browser scripts in `assets/`):
+ *   theme.config.json        the source twin without `build`, `slug` and `version` (`theme_info.theme_version`) set
+ *   layout/ templates/ sections/ snippets/   the .liquid files
+ *   config/settings_schema.json, locales/*.json, demos/*.{json,jpg}, demo.json, theme.jpg, screenshots.json
+ *   fonts/*.woff2
+ *   assets/theme.css         the `build.styles` files, in order, one after the other, each relative `url()` rewritten to
+ *                            the shipped file's `<sha256><ext>` (a stored version is served by sha256 from one folder)
+ *   assets/theme.js          the theme's browser module bundled to ONE ES module (its `assets/js/*` imports inlined)
+ *   assets/<other>           any other asset file
+ *
+ * The result carries the `path → sha256` map of the tree. Given the previous result it rebuilds only the bundle whose
+ * inputs changed (the stylesheet, the script) and rewrites only the files whose sha changed, so a save costs what it changed.
+ */
+import { createHash } from 'node:crypto';
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname, join, posix, relative, resolve } from 'node:path';
+import { build } from 'esbuild';
+import yazl from 'yazl';
+
+const LIQUID_DIRS = ['layout', 'templates', 'sections', 'snippets'];
+const URL_REF = /url\(\s*(['"]?)([^)'"]+)\1\s*\)/g;
+const EXTERNAL = /^(?:data:|https?:|\/\/|#)/i;
+const TWIN_FILE = 'theme.config.json';
+/** The CSS order when `build.styles` is absent: the theme's fonts, then its sheet. */
+export const DEFAULT_STYLES: readonly string[] = ['fonts/fonts.css', 'assets/theme.css'];
+
+export interface LiquidPackageState {
+  /** `path → sha256` of the tree this state packaged. */
+  map: Record<string, string>;
+  /** The sheet and the fingerprint of what it was built from (its sources' bytes and the shipped files it names). */
+  css: { key: string; bytes: Buffer };
+  /** The script and the sha256 of every file it bundled; null when the theme has no `assets/theme.js`. */
+  js: { inputs: Record<string, string>; bytes: Buffer } | null;
+}
+
+export interface LiquidPackageOptions {
+  /** The theme project: the folder holding `layout/theme.liquid`, `config/` and `theme.config.json`. */
+  themeDir: string;
+  /** Where the tree is written. A first run empties it; a run with `previous` changes only what differs. */
+  outDir: string;
+  /** The twin's source. Default: `<themeDir>/theme.config.json`. */
+  config?: Record<string, unknown>;
+  /** The theme's slug. Default: the twin's. */
+  slug?: string;
+  /** CSS files in order, relative to `themeDir` with `/`. Default: the twin's `build.styles`, else {@link DEFAULT_STYLES} (the ones that exist). */
+  styles?: readonly string[];
+  /** The last run's `state`: the unchanged bundle is reused, the unchanged files are left on disk. */
+  previous?: LiquidPackageState;
+}
+
+export interface LiquidPackage {
+  slug: string;
+  version: string;
+  dir: string;
+  files: number;
+  bytes: number;
+  /** `path → sha256` of every file, paths with `/`, sorted. */
+  map: Record<string, string>;
+  /** Which bundles were built on this run (false = reused from `previous`). */
+  rebuilt: { css: boolean; js: boolean };
+  /** Every file's bytes, for the zip. */
+  contents: ReadonlyMap<string, Buffer>;
+  state: LiquidPackageState;
+}
+
+const sha256 = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex');
+const nativePath = (root: string, path: string): string => join(root, ...path.split('/'));
+
+function filesIn(dir: string, match: RegExp): string[] {
+  return existsSync(dir) ? readdirSync(dir).filter((name) => match.test(name)).sort() : [];
+}
+
+/** Whether `dir` is a Liquid theme project (`sections/` and `layout/theme.liquid`). */
+export function isLiquidProject(dir: string): boolean {
+  return existsSync(join(dir, 'sections')) && existsSync(join(dir, 'layout', 'theme.liquid'));
+}
+
+/** The theme's `theme_info.theme_version`: the version the upload is published as. */
+export function themeInfoVersion(themeDir: string): string {
+  const path = join(themeDir, 'config', 'settings_schema.json');
+  if (!existsSync(path)) throw new Error(`${basename(themeDir)}: there is no config/settings_schema.json`);
+  const schema = JSON.parse(readFileSync(path, 'utf8')) as Array<Record<string, unknown>>;
+  const version = schema.find((entry) => entry.name === 'theme_info')?.theme_version;
+  if (typeof version !== 'string') throw new Error(`${basename(themeDir)}: settings_schema.json has no theme_info.theme_version`);
+  return version;
+}
+
+function readTwin(themeDir: string): Record<string, unknown> {
+  const path = join(themeDir, TWIN_FILE);
+  if (!existsSync(path)) throw new Error(`${basename(themeDir)}: there is no ${TWIN_FILE} (name, slug, version, ...)`);
+  let twin: unknown;
+  try {
+    twin = JSON.parse(readFileSync(path, 'utf8'));
+  } catch (error) {
+    throw new Error(`${TWIN_FILE} is not JSON: ${(error as Error).message}`);
+  }
+  if (twin === null || typeof twin !== 'object' || Array.isArray(twin)) throw new Error(`${TWIN_FILE} is not a JSON object`);
+  return twin as Record<string, unknown>;
+}
+
+/** `build.styles` as declared (every file must exist), or the default list narrowed to the files the theme has. */
+function stylesOf(themeDir: string, declared: unknown): readonly string[] {
+  if (declared === undefined) {
+    const present = DEFAULT_STYLES.filter((style) => existsSync(nativePath(themeDir, style)));
+    if (present.length === 0) throw new Error(`${basename(themeDir)}: no stylesheet. Add assets/theme.css, or list your CSS files in ${TWIN_FILE} build.styles`);
+    return present;
+  }
+  if (!Array.isArray(declared) || declared.some((file) => typeof file !== 'string')) throw new Error(`${TWIN_FILE}: build.styles must be a list of CSS file paths`);
+  return declared as string[];
+}
+
+/**
+ * The sheet: the style files' bytes one after the other, in order, a newline added to a file that lacks one so a rule
+ * never runs into the next file's first line. Every relative `url()` naming a file of the package becomes that file's
+ * sha256 name; one that leaves the theme or names a file the package does not ship is an error (it would 404 when served).
+ */
+function sheetOf(themeDir: string, slug: string, styles: readonly string[], shipped: ReadonlyMap<string, string>, previous: LiquidPackageState['css'] | undefined): { bytes: Buffer; key: string; rebuilt: boolean } {
+  const sources: Array<{ file: string; text: string }> = [];
+  const seen = new Set<string>();
+  for (const style of styles) {
+    const path = posix.normalize(style.split('\\').join('/'));
+    if (path.startsWith('..') || posix.isAbsolute(path)) throw new Error(`${slug}: style ${style} leaves the theme`);
+    if (seen.has(path)) continue;
+    seen.add(path);
+    if (!existsSync(nativePath(themeDir, path))) throw new Error(`${slug}: style ${style} does not exist`);
+    const text = readFileSync(nativePath(themeDir, path), 'utf8');
+    if (/^\s*@import\b/m.test(text)) throw new Error(`${slug}/${path}: @import cannot be concatenated (it must lead its file); inline it in the source`);
+    sources.push({ file: path, text });
+  }
+  const key = sha256(JSON.stringify([sources.map((source) => [source.file, sha256(source.text)]), [...shipped]]));
+  if (previous?.key === key) return { bytes: previous.bytes, key, rebuilt: false };
+
+  let css = '';
+  for (const source of sources) {
+    let text = source.text.replace(URL_REF, (whole, quote: string, target: string) => {
+      const url = target.trim();
+      if (EXTERNAL.test(url)) return whole;
+      const path = posix.normalize(posix.join(posix.dirname(source.file), url.split(/[?#]/)[0]));
+      const sha = shipped.get(path);
+      if (!sha) throw new Error(`${slug}/${source.file}: url(${url}) names ${path}, which the package does not ship`);
+      return `url(${quote}${sha}${extname(path).toLowerCase()}${quote})`;
+    });
+    if (!text.endsWith('\n')) text += '\n';
+    css += text;
+  }
+  return { bytes: Buffer.from(css), key, rebuilt: true };
+}
+
+/** The browser module as ONE ES module, its imports inlined; nothing outside `assets/` may be imported. Null when there is none. */
+async function scriptOf(themeDir: string, slug: string, previous: LiquidPackageState['js'] | undefined): Promise<{ js: NonNullable<LiquidPackageState['js']>; rebuilt: boolean } | null> {
+  const entry = join(themeDir, 'assets', 'theme.js');
+  if (!existsSync(entry)) return null;
+  const unchanged = previous !== undefined && previous !== null && Object.entries(previous.inputs).every(([path, sha]) => existsSync(path) && sha256(readFileSync(path)) === sha);
+  if (unchanged) return { js: previous, rebuilt: false };
+
+  const assets = join(themeDir, 'assets');
+  const read: string[] = [];
+  let built;
+  try {
+    built = await build({
+      absWorkingDir: themeDir,
+      entryPoints: [entry],
+      outdir: join(themeDir, '.queek-bundle'),
+      write: false,
+      bundle: true,
+      format: 'esm',
+      platform: 'browser',
+      target: 'es2020',
+      minify: true,
+      legalComments: 'none',
+      logLevel: 'silent',
+      plugins: [{
+        name: 'theme-only',
+        setup(context) {
+          // Every file the bundle reads, for the next run's "did anything it is made of change". (esbuild's metafile is
+          // not used: with a failing plugin it answers with an empty JSON document, which esbuild itself cannot parse.)
+          context.onLoad({ filter: /.*/ }, (args) => {
+            read.push(args.path);
+            return undefined;
+          });
+          context.onResolve({ filter: /.*/ }, (args) => {
+            if (args.kind === 'entry-point') return undefined;
+            if (!args.path.startsWith('.')) return { errors: [{ text: `${slug}: theme.js imports "${args.path}", which is not a file of the theme` }] };
+            const target = resolve(args.resolveDir, args.path);
+            return relative(assets, target).startsWith('..') ? { errors: [{ text: `${slug}: ${args.path} leaves assets/` }] } : undefined;
+          });
+        },
+      }],
+    });
+  } catch (error) {
+    const messages = (error as { errors?: Array<{ text: string }> }).errors?.map((problem) => problem.text);
+    throw new Error(messages?.length ? messages.join('\n') : (error as Error).message);
+  }
+  const inputs: Record<string, string> = {};
+  for (const path of read) inputs[path] = sha256(readFileSync(path));
+  return { js: { inputs, bytes: Buffer.from(built.outputFiles[0].contents) }, rebuilt: true };
+}
+
+/** Writes the tree. A first run empties the folder; with the previous map only the changed files are written and the gone ones removed. */
+function writeTree(outDir: string, contents: ReadonlyMap<string, Buffer>, map: Record<string, string>, previous: Record<string, string> | undefined): void {
+  if (previous === undefined) {
+    rmSync(outDir, { recursive: true, force: true });
+    mkdirSync(outDir, { recursive: true });
+  } else {
+    for (const path of Object.keys(previous)) {
+      if (path in map) continue;
+      rmSync(nativePath(outDir, path), { force: true });
+      const folder = dirname(nativePath(outDir, path));
+      if (folder !== outDir && existsSync(folder) && readdirSync(folder).length === 0) rmSync(folder, { recursive: true });
+    }
+  }
+  for (const [path, bytes] of contents) {
+    const target = nativePath(outDir, path);
+    if (previous !== undefined && previous[path] === map[path] && existsSync(target)) continue;
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, bytes);
+  }
+}
+
+export async function packageLiquidTheme(options: LiquidPackageOptions): Promise<LiquidPackage> {
+  const themeDir = resolve(options.themeDir);
+  const outDir = resolve(options.outDir);
+  const twinSource = options.config ?? readTwin(themeDir);
+  const { build: buildConfig, ...twin } = twinSource as { build?: { styles?: unknown } } & Record<string, unknown>;
+  const slug = options.slug ?? twin.slug;
+  if (typeof slug !== 'string' || slug === '') throw new Error(`${TWIN_FILE} has no slug`);
+  const version = themeInfoVersion(themeDir);
+  if (twin.version !== undefined && twin.version !== version) {
+    throw new Error(`${TWIN_FILE} version "${String(twin.version)}" is not theme_info.theme_version "${version}"; make them the same`);
+  }
+
+  const contents = new Map<string, Buffer>();
+  const take = (path: string): void => {
+    contents.set(path, readFileSync(nativePath(themeDir, path)));
+  };
+  for (const dir of LIQUID_DIRS) for (const file of filesIn(join(themeDir, dir), /\.liquid$/)) take(`${dir}/${file}`);
+  take('config/settings_schema.json');
+  for (const file of filesIn(join(themeDir, 'locales'), /\.json$/)) take(`locales/${file}`);
+  for (const file of filesIn(join(themeDir, 'demos'), /\.(?:json|jpg)$/)) take(`demos/${file}`);
+  for (const file of ['demo.json', 'theme.jpg', 'screenshots.json']) if (existsSync(join(themeDir, file))) take(file);
+
+  // Fonts and assets first: the sheet names them by sha256.
+  const shipped = new Map<string, string>();
+  for (const file of filesIn(join(themeDir, 'fonts'), /\.woff2$/)) {
+    take(`fonts/${file}`);
+    shipped.set(`fonts/${file}`, sha256(contents.get(`fonts/${file}`)!));
+  }
+  const styles = options.styles ?? stylesOf(themeDir, buildConfig?.styles);
+  const styleFiles = new Set(styles.map((style) => posix.normalize(style.split('\\').join('/'))));
+  for (const file of filesIn(join(themeDir, 'assets'), /\.(?:png|jpe?g|gif|webp|avif|svg|ico|woff2?|css)$/)) {
+    // A stylesheet the theme lists in `build.styles` is already inside theme.css.
+    if (file === 'theme.css' || styleFiles.has(`assets/${file}`)) continue;
+    take(`assets/${file}`);
+    shipped.set(`assets/${file}`, sha256(contents.get(`assets/${file}`)!));
+  }
+
+  const sheet = sheetOf(themeDir, slug, styles, shipped, options.previous?.css);
+  contents.set('assets/theme.css', sheet.bytes);
+  const script = await scriptOf(themeDir, slug, options.previous?.js);
+  if (script) contents.set('assets/theme.js', script.js.bytes);
+  contents.set(TWIN_FILE, Buffer.from(`${JSON.stringify({ ...twin, slug, version }, null, 2)}\n`));
+
+  const map: Record<string, string> = {};
+  let bytes = 0;
+  for (const path of [...contents.keys()].sort()) {
+    map[path] = sha256(contents.get(path)!);
+    bytes += contents.get(path)!.length;
+  }
+  writeTree(outDir, contents, map, options.previous?.map);
+
+  return {
+    slug,
+    version,
+    dir: outDir,
+    files: contents.size,
+    bytes,
+    map,
+    rebuilt: { css: sheet.rebuilt, js: script?.rebuilt ?? false },
+    contents,
+    state: { map, css: { key: sheet.key, bytes: sheet.bytes }, js: script?.js ?? null },
+  };
+}
+
+/**
+ * The upload zip: every file of the package at the zip's root, no directory entries, sorted, with one fixed timestamp so
+ * the same tree is the same zip.
+ */
+export async function writeLiquidZip(contents: ReadonlyMap<string, Buffer>, file: string): Promise<void> {
+  const zip = new yazl.ZipFile();
+  for (const path of [...contents.keys()].sort()) zip.addBuffer(contents.get(path)!, path, { mtime: new Date(2000, 0, 1), mode: 0o100644 });
+  zip.end();
+  mkdirSync(dirname(file), { recursive: true });
+  await new Promise<void>((done, fail) => {
+    zip.outputStream.pipe(createWriteStream(file)).on('close', done).on('error', fail);
+  });
+}
