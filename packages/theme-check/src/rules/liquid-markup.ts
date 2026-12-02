@@ -772,7 +772,7 @@ export const fullBleedIntentRule = liquidFileRule(
     walkFile(file, (node, ancestors) => {
       if (node.type !== 'LiquidFilter' || node.name !== 'image_tag') return;
       const named = new Map<string, Node>();
-      for (const arg of (node.args ?? []) as Node[]) if (arg.type === 'LiquidNamedArgument' && typeof arg.name === 'string') named.set(arg.name, arg.value as Node);
+      for (const arg of (node.args ?? []) as Node[]) if (arg.type === 'NamedArgument' && typeof arg.name === 'string') named.set(arg.name, arg.value as Node);
       const sizes = named.get('sizes');
       const intent = named.get('intent');
       if (!sizes || sizes.type !== 'String' || widestViewport(String(sizes.value)) < 100) return;
