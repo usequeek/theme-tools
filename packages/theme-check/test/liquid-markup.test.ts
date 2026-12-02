@@ -307,7 +307,7 @@ describe('liquid/img-srcset', () => {
   it('rejects a store photograph printed as one fixed copy (a collection tile drawing its card copy this way)', async () => {
     const markups = [
       '<span class="ct-cats__media"><img src="{{ c.image.sources.card.src }}" alt="{{ c.title }}" width="800" height="800"></span>',
-      '<img src="/cdn/m/stores/1287/x/1000078518-card.webp" alt="" width="480" height="640">',
+      '<img src="/cdn/m/stores/42/u/photo-card.webp" alt="" width="480" height="640">',
       '<img src="{{ product.featured_image | image_url: width: 600 }}" alt="" width="600" height="600">',
       '<img src="{{ c.image.url }}" alt="" width="4" height="3">',
       '<img src="{{ product.images[1].url }}" alt="" width="4" height="3">',
