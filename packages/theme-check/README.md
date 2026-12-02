@@ -103,7 +103,7 @@ Liquid files are read with an MIT-licensed Liquid and HTML parser, in strict mod
 | `liquid/remote-asset` | warning | file | images, media and stylesheets come from the theme, not another host |
 | `liquid/img-width-and-height` | warning | file | a literal `<img>` has `width` and `height` |
 | `liquid/img-srcset` | error | file | a store photograph is drawn with `\| image_tag`, or its `<img>` carries `srcset` and `sizes` |
-| `liquid/full-bleed-image-intent` | warning | file | an `image_tag` whose `sizes` reaches the screen width uses `intent: 'section'` |
+| `liquid/full-bleed-image-intent` | warning | file | an `image_tag` whose `sizes` is 1200 px or wider on a 1440 px desktop uses `intent: 'section'` |
 | `liquid/asset-size` | warning | theme | scripts under 10 KB gzip each, CSS under 100 KB gzip in total |
 | `liquid/logical-properties` | warning | theme | CSS uses logical properties so right-to-left languages mirror |
 
@@ -243,7 +243,7 @@ An error for a literal `<img>` (or a lazy one's `data-src`) showing a store phot
 
 ### `liquid/full-bleed-image-intent`
 
-A warning for an `image_tag` whose literal `sizes` names 100vw or more (a slideshow, a banner, a cropped hero) with an intent other than `section`. Every other intent's srcset stops at 1600 px, and a 1440 px desktop at DPR 2 draws 2880; `section` runs w1200, w1600 and the original when that is wider.
+A warning for an `image_tag` whose literal `sizes` gives the photograph 1200 CSS px or more on a 1440 px desktop (a slideshow, a banner, a cropped hero; the first entry whose `min-width`/`max-width` condition holds there) with an intent other than `section`. Every other intent's srcset stops at 1600 px, and a 1440 px desktop at DPR 2 draws 2880; `section` runs w1200, w1600 and the original when that is wider.
 
 ### `liquid/asset-size`
 

@@ -759,14 +759,39 @@ export const imgSrcsetRule = liquidFileRule(
   },
 );
 
-/** The widest `vw` a `sizes` string names (`(max-width: 860px) 122vw, 100vw` -> 122), or 0. */
-function widestViewport(sizes: string): number {
-  return Math.max(0, ...[...sizes.matchAll(/(\d+(?:\.\d+)?)vw/g)].map((match) => Number(match[1])));
+/** The desktop the full-bleed check sizes against, and the CSS width from which DPR 2 needs more than the 1600 px copy. */
+const DESKTOP_WIDTH = 1440;
+const FULL_BLEED_CSS_WIDTH = 1200;
+
+/**
+ * The width a `sizes` string gives an image on a {@link DESKTOP_WIDTH} px screen: the first entry whose condition holds there
+ * (`min-width`/`max-width` in px joined by `and`; an entry with any other condition is skipped), its length in px (`Npx`, `Nvw`,
+ * or the vw and px terms of a `calc()`). Null when no entry can be read.
+ */
+export function desktopSizesWidth(sizes: string): number | null {
+  for (const entry of sizes.split(',').map((part) => part.trim()).filter(Boolean)) {
+    const condition = /^(\(.*\))\s+(\S.*)$/.exec(entry);
+    const length = condition ? condition[2] : entry;
+    if (condition) {
+      const features = condition[1].split(/\s+and\s+/i).map((feature) => /^\(\s*(min|max)-width\s*:\s*(\d+(?:\.\d+)?)px\s*\)$/i.exec(feature.trim()));
+      if (features.some((feature) => !feature)) continue;
+      if (!features.every((feature) => (feature![1].toLowerCase() === 'min' ? DESKTOP_WIDTH >= Number(feature![2]) : DESKTOP_WIDTH <= Number(feature![2])))) continue;
+    }
+    let width = 0;
+    let read = false;
+    for (const term of length.matchAll(/([+-]?)\s*(\d+(?:\.\d+)?)(vw|px)\b/g)) {
+      const value = Number(term[2]) * (term[3] === 'vw' ? DESKTOP_WIDTH / 100 : 1);
+      width += term[1] === '-' ? -value : value;
+      read = true;
+    }
+    return read ? width : null;
+  }
+  return null;
 }
 
 export const fullBleedIntentRule = liquidFileRule(
   'liquid/full-bleed-image-intent',
-  'an `image_tag` whose `sizes` reaches the full screen width uses `intent: \'section\'`, the one intent whose srcset ends at the original',
+  'an `image_tag` whose `sizes` is 1200 px or wider on a 1440 px desktop uses `intent: \'section\'`, the one intent whose srcset ends at the original',
   (context, file) => {
     const findings: Finding[] = [];
     walkFile(file, (node, ancestors) => {
@@ -775,11 +800,11 @@ export const fullBleedIntentRule = liquidFileRule(
       for (const arg of (node.args ?? []) as Node[]) if (arg.type === 'NamedArgument' && typeof arg.name === 'string') named.set(arg.name, arg.value as Node);
       const sizes = named.get('sizes');
       const intent = named.get('intent');
-      if (!sizes || sizes.type !== 'String' || widestViewport(String(sizes.value)) < 100) return;
+      if (!sizes || sizes.type !== 'String' || (desktopSizesWidth(String(sizes.value)) ?? 0) < FULL_BLEED_CSS_WIDTH) return;
       if (intent && intent.type === 'String' && intent.value === 'section') return;
       const said = intent && intent.type === 'String' ? `\`intent: '${intent.value}'\`` : intent ? 'an intent chosen in Liquid' : 'the default `card` intent';
       findings.push(atNode(context, 'liquid/full-bleed-image-intent', 'warn', file, node,
-        `\`| image_tag\` draws a photograph at least as wide as the screen (\`sizes: '${String(sizes.value).slice(0, 60)}'\`) with ${said}, whose srcset stops at 1600 px: a 1440 px desktop at DPR 2 needs 2880`,
+        `\`| image_tag\` draws a photograph ${Math.round(desktopSizesWidth(String(sizes.value)) ?? 0)} CSS px wide on a 1440 px desktop (\`sizes: '${String(sizes.value).slice(0, 60)}'\`) with ${said}, whose srcset stops at 1600 px: at DPR 2 it needs twice that`,
         "Use `intent: 'section'`: its srcset runs w1200, w1600 and the original when that is wider. Keep the `sizes` that describes the crop.", ancestors));
     });
     return findings;

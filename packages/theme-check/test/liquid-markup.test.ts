@@ -337,7 +337,8 @@ describe('liquid/full-bleed-image-intent', () => {
   const rule = 'liquid/full-bleed-image-intent';
   it('warns when a photograph as wide as the screen is drawn with an intent whose srcset stops at 1600 px (the carat slideshow before 1.0.4)', async () => {
     for (const markup of [
-      "{{ slide.image | image_tag: intent: 'hero', sizes: '(max-width: 860px) 110vh, 100vw', alt: '' }}",
+      "{{ slide.image | image_tag: intent: 'hero', sizes: '(max-width: 860px) and (min-height: 677px) and (max-aspect-ratio: 110/100) 110vh, (max-width: 1100px) 1458px, 100vw', alt: '' }}",
+      "{{ banner | image_tag: intent: 'hero', sizes: '(max-width: 1280px) calc(100vw - 32px), 1440px' }}",
       "{{ banner | image_tag: sizes: '(max-width: 860px) 122vw, 100vw' }}",
     ]) {
       const found = await check({ 'snippets/hero.liquid': markup }, rule);
@@ -350,6 +351,9 @@ describe('liquid/full-bleed-image-intent', () => {
       "{{ slide.image | image_tag: intent: 'section', sizes: '100vw' }}",
       "{{ c.image | image_tag: intent: 'card2x', sizes: '(max-width: 560px) calc(100vw - 32px), 50vw' }}",
       "{{ c.image | image_tag: intent: 'hero', sizes: tile_sizes }}",
+      // 100vw on a phone only: on a desktop the photograph is half the screen
+      "{{ p.image | image_tag: intent: 'hero', sizes: '(min-width: 900px) 50vw, 100vw' }}",
+      "{{ p.image | image_tag: intent: 'hero', sizes: '(max-width: 1100px) 100vw, 700px' }}",
     ]) expect(await check({ 'snippets/hero.liquid': markup }, rule), markup).toEqual([]);
   });
 });
