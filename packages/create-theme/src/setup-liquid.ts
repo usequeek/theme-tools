@@ -52,6 +52,8 @@ export function setupLiquidTheme(projectDir: string, answers: Answers): void {
   writeDemoStores(projectDir, answers);
   // The skeleton's screenshot (and the record of where it was uploaded) is the skeleton's: the developer captures their own.
   for (const file of ['theme.jpg', 'theme.png', 'screenshots.json']) rmSync(join(projectDir, file), { force: true });
+  // The starter repository's own security policy is about the starter, not the developer's theme.
+  rmSync(join(projectDir, 'SECURITY.md'), { force: true });
   keepAssistants(projectDir, answers.ai);
   const manifest = join(projectDir, 'package.json');
   if (existsSync(manifest)) {

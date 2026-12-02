@@ -24,6 +24,7 @@ export function liquidStarterProject(): string {
   const dir = mkdtempSync(join(tmpdir(), 'create-theme-liquid-'));
   cpSync(FIXTURE_LIQUID, dir, { recursive: true });
   writeFileSync(join(dir, 'package.json'), `${JSON.stringify({ name: 'queek-starter', private: true, scripts: { check: 'queek theme check', package: 'queek theme package' } }, null, 2)}\n`);
+  writeFileSync(join(dir, 'SECURITY.md'), '# Security Policy\n');
   writeFileSync(join(dir, 'README.md'), '# Starter\n\nThe skeleton is called bare here, and that is the starter\'s own word.\n');
   for (const file of ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md']) writeFileSync(join(dir, file), file === 'AGENTS.md' ? '# Building a Queek theme\n' : '@AGENTS.md\n');
   mkdirSync(join(dir, '.claude/skills/queek'), { recursive: true });

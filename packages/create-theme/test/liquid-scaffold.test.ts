@@ -68,6 +68,8 @@ describe('flags to tree', () => {
     const { dir } = await scaffold();
     expect(readFileSync(join(dir, 'README.md'), 'utf8')).toContain('called bare here');
     expect(readFileSync(join(dir, 'docs/THEME.md'), 'utf8')).toContain('A theme called bare.');
+    // The starter repository's own security policy is about the starter, so it is not copied into a theme.
+    expect(existsSync(join(dir, 'SECURITY.md'))).toBe(false);
   });
 
   it("writes the version to both files, and removes the skeleton's screenshot and its upload record", async () => {
