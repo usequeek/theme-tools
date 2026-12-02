@@ -28,6 +28,9 @@ export const TEMPLATE_DESCRIPTION = 'Replace before publishing. Who this templat
 
 const DESCRIPTION = TEMPLATE_DESCRIPTION;
 
+/** A new theme's own description, until its author writes one: the same words the check asks to replace. */
+export const THEME_DESCRIPTION = 'Replace before publishing. What this theme is, in one sentence.';
+
 const ts = (text: string): string => {
   const escaped = text
     .replace(/\\/g, '\\\\')
@@ -47,7 +50,7 @@ export function themeConfigSource(answers: Answers): string {
   name: ${ts(answers.name)},
   slug: ${ts(answers.slug)},
   author: '',
-  description: ${ts('Replace before publishing. What this theme is, in one sentence.')},
+  description: ${ts(THEME_DESCRIPTION)},
   version: '0.1.0',
   tags: ${list(answers.tags)},
   categories: ${list(answers.categories)},
@@ -125,7 +128,8 @@ export function optionalPagesOf(store: Pick<SkeletonStore, 'pages'>): OptionalPa
   return (['contact', 'faq'] as const).filter((page) => page in pages);
 }
 
-function writeDemoStores(themeDir: string, answers: Answers): void {
+/** One demo store per template, in `themeDir`: `demo.json` for the main one, `demos/<id>.json` for the others. */
+export function writeDemoStores(themeDir: string, answers: Answers): void {
   const skeleton = JSON.parse(readFileSync(join(themeDir, 'demo.json'), 'utf8')) as SkeletonStore;
   for (const plan of answers.templates) {
     const shopId = plan.primary ? `demo-${answers.slug}` : `demo-${answers.slug}-${plan.id}`;
@@ -136,7 +140,8 @@ function writeDemoStores(themeDir: string, answers: Answers): void {
   }
 }
 
-function keepAssistants(projectDir: string, ai: Assistant[] | false): void {
+/** Keep the AI files of the assistants picked (AGENTS.md unless none), and remove the rest. */
+export function keepAssistants(projectDir: string, ai: Assistant[] | false): void {
   const remove = (path: string): void => rmSync(join(projectDir, path), { recursive: true, force: true });
   if (ai === false) {
     for (const path of ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', '.claude']) remove(path);

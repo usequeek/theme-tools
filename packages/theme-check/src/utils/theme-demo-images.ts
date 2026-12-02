@@ -49,9 +49,11 @@ const LINK_HOSTS = new Set([
 
 /**
  * A key holds image content when any of its words names one. Words split on
- * `_`, `-` and camelCase boundaries, matched case-insensitively, so
- * `hero_image`, `heroImage` and `product-photos` all match while `imagery`
- * (no exact word) does not.
+ * `_`, `-`, whitespace and a lower-case letter followed by a capital, matched
+ * case-insensitively, so `hero_image`, `heroImage`, `product-photos` and
+ * `cover image` match while `imagery` (no exact word), `img2Url` and an
+ * acronym run such as `OGImage` do not. This is the reading the storefront's
+ * registry route and rehost gate have always used; one reading, not two.
  */
 const IMAGE_FIELD_WORDS = new Set([
   'image', 'images', 'img',
@@ -62,19 +64,16 @@ const IMAGE_FIELD_WORDS = new Set([
 ]);
 
 function keyWords(key: string): string[] {
-  return key
-    .split(/[_-]+/)
-    .flatMap((part) => part.split(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/))
-    .map((word) => word.toLowerCase());
+  return key.split(/[_\-\s]|(?<=[a-z])(?=[A-Z])/).map((word) => word.toLowerCase());
 }
 
 function isImageFieldKey(key: string): boolean {
   return keyWords(key).some((word) => IMAGE_FIELD_WORDS.has(word));
 }
 
+/** The generic leaf names whose meaning comes from the key that holds them (`images[].url`), exactly as written. */
 function isUrlOrSrcKey(key: string): boolean {
-  const lowered = key.toLowerCase();
-  return lowered === 'url' || lowered === 'src';
+  return key === 'url' || key === 'src';
 }
 
 export type RefKind = 'image' | 'link' | 'unknown';
@@ -198,4 +197,50 @@ export function isOwnedImageRef(ref: string): boolean {
  */
 export function foreignImageRefs(node: unknown): string[] {
   return [...new Set(collectImageRefs(node).filter((ref) => !isOwnedImageRef(ref)))];
+}
+
+export interface DemoPage {
+  slug?: string;
+  content?: Array<{ type?: unknown; variant?: unknown; data?: unknown } | null>;
+}
+
+/**
+ * A demo store's pages, each with the slug it is addressed by: `pages` as a list (a page with no slug is no page) or as a map
+ * keyed by slug (a page that names no slug of its own takes its key). The one reading the registry's compositions and
+ * `variant_images` share.
+ */
+export function demoPages(demo: unknown): Array<{ slug: string; page: DemoPage }> {
+  const pages = (demo as { pages?: unknown } | null)?.pages;
+  if (Array.isArray(pages)) {
+    return pages
+      .filter((page): page is DemoPage => !!page && typeof page === 'object')
+      .flatMap((page) => (typeof page.slug === 'string' && page.slug ? [{ slug: page.slug, page }] : []));
+  }
+  if (pages && typeof pages === 'object') {
+    return Object.entries(pages as Record<string, unknown>)
+      .filter((entry): entry is [string, DemoPage] => !!entry[1] && typeof entry[1] === 'object')
+      .map(([key, page]) => ({ slug: typeof page.slug === 'string' && page.slug ? page.slug : key, page }));
+  }
+  return [];
+}
+
+/**
+ * The art each variant was designed around, keyed `{type}/{variant}` and ordered as the section declares it, so a
+ * store builder fills a section with the theme's own photography. A variant used more than once keeps its richest
+ * instance (the one that shows what the variant can hold); a section with no variant keys as `default`. Undefined when
+ * the store has no art. This is the registry's `variant_images`.
+ */
+export function variantImagesOf(demo: unknown): Record<string, string[]> | undefined {
+  const images = new Map<string, string[]>();
+  for (const { page } of demoPages(demo)) {
+    for (const section of Array.isArray(page.content) ? page.content : []) {
+      if (!section || typeof section.type !== 'string') continue;
+      const urls = collectImageRefs(section);
+      if (urls.length === 0) continue;
+      const key = `${section.type}/${section.variant ?? 'default'}`;
+      const current = images.get(key);
+      if (!current || urls.length > current.length) images.set(key, urls);
+    }
+  }
+  return images.size > 0 ? Object.fromEntries(images) : undefined;
 }

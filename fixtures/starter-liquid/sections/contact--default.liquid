@@ -1,0 +1,36 @@
+{%- comment -%}
+  How to reach the store: a heading, a line and the facts it has. `section.contact` carries what Queek resolved (has_contact_facts, hours as a
+  person says them, directions_url, map_src); a store with no facts gets no section. The merchant's own email, phone and address are settings.
+{%- endcomment -%}
+{%- assign s = section.settings -%}
+{%- assign c = section.contact -%}
+{%- if c.has_contact_facts -%}
+<section class="bare-wrap bare-section bare-contact">
+  {%- if s.heading != blank -%}<h2 class="bare-heading">{{ s.heading }}</h2>{%- endif -%}
+  {%- if s.description != blank -%}<p class="bare-lead">{{ s.description }}</p>{%- endif -%}
+  <dl class="bare-facts">
+    {%- if s.email != blank -%}<div><dt>{{ 'contact.email' | t }}</dt><dd><a href="mailto:{{ s.email }}">{{ s.email }}</a></dd></div>{%- endif -%}
+    {%- if s.phone != blank -%}<div><dt>{{ 'contact.phone' | t }}</dt><dd><a href="tel:{{ s.phone | replace: ' ', '' }}">{{ s.phone }}</a></dd></div>{%- endif -%}
+    {%- if s.address != blank -%}<div><dt>{{ 'contact.address' | t }}</dt><dd>{{ s.address }}</dd></div>{%- endif -%}
+    {%- if c.hours != blank -%}<div><dt>{{ 'contact.hours' | t }}</dt><dd class="bare-pre">{{ c.hours }}</dd></div>{%- endif -%}
+  </dl>
+  {%- if c.directions_url != blank -%}<a href="{{ c.directions_url }}" class="bare-button bare-button--quiet" target="_blank" rel="noreferrer">{{ 'contact.directions' | t }}</a>{%- endif -%}
+  {%- if c.map_src != blank -%}<iframe class="bare-map" title="{{ 'contact.directions' | t }}" src="{{ c.map_src }}" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>{%- endif -%}
+</section>
+{%- endif -%}
+{% schema %}
+{
+  "name": "Contact",
+  "default": true,
+  "purpose": "How to reach the store: a heading, a line and its details",
+  "settings": [
+    { "id": "heading", "type": "string" },
+    { "id": "description", "type": "text" },
+    { "id": "email", "type": "string" },
+    { "id": "phone", "type": "string" },
+    { "id": "address", "type": "text" },
+    { "id": "hours", "type": "string" }
+  ],
+  "editable": ["space.density"]
+}
+{% endschema %}

@@ -1,0 +1,89 @@
+[
+  {
+    "name": "theme_info",
+    "theme_name": "Bare",
+    "theme_slug": "bare",
+    "theme_version": "1.0.0",
+    "description": "The starting skeleton for a new theme — the contract with no design opinions.",
+    "fields_contract": {
+      "content": "structured"
+    },
+    "tokens": {
+      "color": {
+        "primary": "#111111",
+        "bg": "#ffffff",
+        "text": "#111111"
+      },
+      "type": {
+        "heading_font": "Inter",
+        "body_font": "Inter",
+        "scale_ratio": 1.25,
+        "heading_weight": 600,
+        "heading_case": "none",
+        "heading_tracking": 0
+      },
+      "space": {
+        "density": "comfortable"
+      },
+      "shape": {
+        "radius": "soft",
+        "border_weight": "hairline"
+      },
+      "elevation": "flat",
+      "motion": "subtle",
+      "image": {
+        "fit": "cover",
+        "filter": "none",
+        "radius": "soft"
+      }
+    }
+  },
+  {
+    "name": "core_variants",
+    "content": [
+      {
+        "id": "default",
+        "name": "Rich Text",
+        "default": true,
+        "purpose": "Rich text with headings, lists and basic formatting",
+        "settings": [
+          {
+            "id": "markdown",
+            "type": "markdown",
+            "note": "Rich text with headings, lists and basic formatting."
+          }
+        ],
+        "editable": [
+          "type",
+          "space.density"
+        ]
+      }
+    ],
+    "subscribe": [
+      {
+        "id": "inline",
+        "name": "Inline",
+        "default": true,
+        "purpose": "Newsletter form rendered above the footer",
+        "settings": [
+          {
+            "id": "heading",
+            "type": "string"
+          },
+          {
+            "id": "tagline",
+            "type": "string"
+          },
+          {
+            "id": "cta",
+            "type": "string"
+          }
+        ],
+        "editable": [
+          "color.accent",
+          "type"
+        ]
+      }
+    ]
+  }
+]

@@ -7,9 +7,11 @@ import { parseVocabularyData, resolveVocabulary } from '@usequeek/theme-check';
 import { bundledLists, cachedLists, createLists, getActiveLists, setActiveLists, type BusinessLists } from './lists.js';
 import { UsageError, equivalentCommand, resolveAnswers, shellWord, type Flags, type PackageManager, type Prompter } from './options.js';
 import { setupTheme, type Answers } from './setup.js';
+import { isLiquidStarter, setupLiquidTheme } from './setup-liquid.js';
 
 export { UsageError, CancelledError, type Flags, type Prompter, type PackageManager } from './options.js';
 export { setupTheme, type Answers } from './setup.js';
+export { setupLiquidTheme, isLiquidStarter, themeConfigJson, STARTING_VERSION } from './setup-liquid.js';
 export { buildDemoStore, optionalPagesOf, TEMPLATE_DESCRIPTION, type OptionalPage, type SkeletonStore } from './setup.js';
 export { appendDemoEntry, setDesignLabel } from './config-edit.js';
 export { planAddTemplate, planAddDesign, planAddPage, applyAddPlan, vocabularyLists, type AddPlan } from './add.js';
@@ -115,7 +117,7 @@ async function fetchStarter(source: string, into: string): Promise<void> {
       throw new Error(`Could not download the starter from ${source} (${(error as Error).message}). Check your connection, or pass --template github:usequeek/theme-starter for the latest.`);
     }
   }
-  if (!existsSync(join(into, 'theme/theme.config.ts'))) throw new UsageError(`${source} is not a Queek theme starter (no theme/theme.config.ts).`);
+  if (!isLiquidStarter(into) && !existsSync(join(into, 'theme/theme.config.ts'))) throw new UsageError(`${source} is not a Queek theme starter (no theme.config.json beside layout/theme.liquid, and no theme/theme.config.ts).`);
 }
 
 function listFiles(dir: string, root = dir): string[] {
@@ -140,7 +142,8 @@ export async function createTheme(dir: string, answers: Answers, options: { inst
   const stage = mkdtempSync(join(tmpdir(), 'queek-create-'));
   try {
     await fetchStarter(options.template ?? STARTER, stage);
-    setupTheme(stage, answers);
+    if (isLiquidStarter(stage)) setupLiquidTheme(stage, answers);
+    else setupTheme(stage, answers);
     if (options.dryRun) {
       log(`Would create ${dir}:`);
       for (const file of listFiles(stage)) log(`  ${file}`);
@@ -201,8 +204,14 @@ export async function createTheme(dir: string, answers: Answers, options: { inst
   log(`Created ${answers.name} in ${where}. Next:`);
   if (!here) log(`  cd ${shellWord(shown)}`);
   if (!options.install) log(`  ${options.pm} install`);
-  log(`  ${run} dev     # preview every template`);
-  log(`  ${run} check   # your to-do list: each template's description, its own home and screenshot, your products and photos`);
+  if (isLiquidStarter(target)) {
+    log(`  ${run} check     # what would block your theme, and why`);
+    log(`  ${run} package   # the zip Queek checks and stores`);
+    log('Then replace the stand-ins: your template descriptions, the placeholder products and photos, and a 1280×800 theme.jpg screenshot.');
+  } else {
+    log(`  ${run} dev     # preview every template`);
+    log(`  ${run} check   # your to-do list: each template's description, its own home and screenshot, your products and photos`);
+  }
   log('Guides: https://docs.usequeek.com/docs/themes');
   log('');
   log(`To repeat this setup: ${equivalentCommand(options.pm, dir, answers, { template: options.template, install: options.install, git: options.git, offline: options.offline, vocabularyFile: options.vocabularyFile })}`);

@@ -29,8 +29,9 @@ const scratch = (): string => {
   return dir;
 };
 
+// `_`-prefixed folders are templates (the starter): a skeleton with nothing to report cannot show incremental == cold is non-trivial.
 const queekThemes: string[] = existsSync(THEMES_DIR)
-  ? readdirSync(THEMES_DIR).filter((name) => existsSync(join(THEMES_DIR, name, 'layout', 'theme.liquid'))).sort()
+  ? readdirSync(THEMES_DIR).filter((name) => !name.startsWith('_') && existsSync(join(THEMES_DIR, name, 'layout', 'theme.liquid'))).sort()
   : [];
 
 // ---------------------------------------------------------------------------------------------------------------------

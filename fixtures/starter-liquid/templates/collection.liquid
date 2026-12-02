@@ -1,0 +1,16 @@
+{%- comment -%} One collection: its name and cover, the products of this page, then Previous / Next. The pager's links come ready from `collection.pagination`. {%- endcomment -%}
+<div class="bare-wrap bare-collection">
+  <header class="bare-collection__head">
+    <h1 class="bare-title">{{ collection.title | strip_markdown }}</h1>
+    {%- if collection.description != blank -%}<p class="bare-lead">{{ collection.description | strip_markdown }}</p>{%- endif -%}
+    {%- if collection.image -%}{{ collection.image | image_tag: intent: 'hero', sizes: '100vw', alt: collection.title, class: 'bare-collection__cover', label: collection.title, width: 1200, height: 600, variant: 'banner' }}{%- endif -%}
+  </header>
+  {%- if collection.products.size == 0 -%}
+  <p class="bare-empty">{{ 'collection.empty' | t }}</p>
+  {%- else -%}
+  <div class="bare-grid">
+    {%- for product in collection.products -%}{% render 'product-card', product: product %}{%- endfor -%}
+  </div>
+  {%- endif -%}
+  {% render 'pager', pagination: collection.pagination %}
+</div>

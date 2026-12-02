@@ -131,7 +131,7 @@ describe('runCreate', () => {
     const dir = join(mkdtempSync(join(tmpdir(), 'create-')), 'my-theme');
     const error = await runCreate(flags(dir, { template: empty }), null, () => {}).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(UsageError);
-    expect((error as Error).message).toBe(`${empty} is not a Queek theme starter (no theme/theme.config.ts).`);
+    expect((error as Error).message).toBe(`${empty} is not a Queek theme starter (no theme.config.json beside layout/theme.liquid, and no theme/theme.config.ts).`);
     expect(existsSync(dir)).toBe(false);
   });
 

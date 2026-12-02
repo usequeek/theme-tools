@@ -13,6 +13,10 @@
     "./designs": {
       "types": "./dist/utils/theme-designs.d.ts",
       "default": "./dist/utils/theme-designs.js"
+    },
+    "./manifest": {
+      "types": "./dist/liquid/manifest.d.ts",
+      "default": "./dist/liquid/manifest.js"
     }
   },
   "files": [

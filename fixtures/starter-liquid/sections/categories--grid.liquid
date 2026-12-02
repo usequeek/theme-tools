@@ -1,0 +1,32 @@
+{%- comment -%} Collections in a grid: the photograph and the name of each. `section.collections` arrives scoped (the ids in the order written, the limit). {%- endcomment -%}
+<section class="bare-wrap bare-section">
+  {%- if section.settings.title != blank -%}<h2 class="bare-heading">{{ section.settings.title }}</h2>{%- endif -%}
+  {%- if section.collections.size == 0 -%}
+  <p class="bare-empty">{{ 'categories.empty' | t }}</p>
+  {%- else -%}
+  <div class="bare-grid">
+    {%- for collection in section.collections -%}
+    <a href="{{ collection.url }}" class="bare-card">
+      {{ collection.image | image_tag: intent: 'card', alt: collection.title, class: 'bare-card__image', loading: 'lazy', label: collection.title, width: 800, height: 800, variant: 'square' }}
+      <h3 class="bare-card__title">{{ collection.title | strip_markdown }}</h3>
+      <span class="bare-muted">{{ 'categories.view' | t }}</span>
+    </a>
+    {%- endfor -%}
+  </div>
+  {%- endif -%}
+</section>
+{% schema %}
+{
+  "name": "Category grid",
+  "default": true,
+  "purpose": "Collections in a responsive grid",
+  "settings": [
+    { "id": "title", "type": "string" },
+    { "id": "limit", "type": "int" }
+  ],
+  "editable": ["space.density", "image.radius"],
+  "best_for": ["product"],
+  "auto_pick": true,
+  "shape": "grid"
+}
+{% endschema %}

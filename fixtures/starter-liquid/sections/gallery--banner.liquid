@@ -1,0 +1,45 @@
+{%- comment -%}
+  A full-width banner: the first image with a heading, a line and a button over or beside it. What the merchant typed is shown as typed; with no
+  image the store's own name and tagline stand in. The photograph is the page's main image, so it loads first (`preload: true`).
+{%- endcomment -%}
+{%- assign slide = section.settings.images | first -%}
+{%- assign heading = slide.title | default: section.settings.heading | default: shop.name -%}
+{%- assign line = slide.subtitle | default: section.settings.description | default: shop.tagline -%}
+{%- assign href = slide.cta_url | default: routes.shop_url -%}
+{%- assign label = slide.cta_label | default: section.settings.cta_label -%}
+<section class="bare-banner">
+  {{ slide.url | image_tag: intent: 'hero', sizes: '100vw', alt: slide.alt, class: 'bare-banner__image', preload: true, loading: 'eager', label: heading, width: 1920, height: 800, variant: 'banner' }}
+  <div class="bare-wrap bare-banner__copy">
+    {%- if heading != blank -%}<h2 class="bare-banner__title">{{ heading | strip_markdown }}</h2>{%- endif -%}
+    {%- if line != blank -%}<p class="bare-lead">{{ line | strip_markdown }}</p>{%- endif -%}
+    {%- if label != blank -%}<a href="{{ href }}" class="bare-button">{{ label }}</a>{%- endif -%}
+  </div>
+</section>
+{% schema %}
+{
+  "name": "Banner",
+  "default": true,
+  "purpose": "Full-width image with a heading and a call to action",
+  "settings": [
+    {
+      "id": "images",
+      "type": "object[]",
+      "of": [
+        { "id": "url", "type": "image" },
+        { "id": "alt", "type": "string" },
+        { "id": "title", "type": "string" },
+        { "id": "subtitle", "type": "string" },
+        { "id": "cta_label", "type": "string" },
+        { "id": "cta_url", "type": "url" }
+      ]
+    },
+    { "id": "heading", "type": "string" },
+    { "id": "description", "type": "string" },
+    { "id": "cta_label", "type": "string" }
+  ],
+  "editable": ["space.density", "image.fit", "image.radius", "image.filter"],
+  "best_for": ["product"],
+  "auto_pick": true,
+  "min_images": 1
+}
+{% endschema %}

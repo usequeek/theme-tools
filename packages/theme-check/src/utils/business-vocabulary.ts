@@ -86,3 +86,27 @@ export function isBusinessKey(key: string): boolean {
 export function businessRoot(key: string): string {
   return BUNDLED.businessRoot(key);
 }
+
+/**
+ * The service slug a key stands for: a service is itself, a catalogue root maps through the vocabulary's `root_service`
+ * (`beauty-personal-care` → `beauty-cosmetics`), and a branch goes by its root. Null when nothing maps.
+ */
+export function rootService(key: string, view: VocabularyView = BUNDLED): string | null {
+  const root = view.businessRoot(key);
+  if (view.services.includes(root)) return root;
+  return view.rootService[root] ?? null;
+}
+
+/**
+ * The services a set of templates' `for` keys serve: a theme's `categories`, derived and never typed. Each service once,
+ * in the order a template first names it; a key that maps to no service adds nothing (the `theme/template-business` rule
+ * is what rejects it).
+ */
+export function servicesServedBy(keys: readonly string[], view: VocabularyView = BUNDLED): string[] {
+  const served: string[] = [];
+  for (const key of keys) {
+    const service = rootService(key, view);
+    if (service !== null && !served.includes(service)) served.push(service);
+  }
+  return served;
+}

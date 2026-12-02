@@ -1,0 +1,9 @@
+{%- comment -%} One product in a grid: photograph, name, price. `data-queek-product` marks it for the editor and the checks. Param: product. {%- endcomment -%}
+<a href="{{ product.url }}" class="bare-card" data-queek-product="{{ product.p_id }}">
+  {{ product.featured_image | image_tag: intent: 'card', alt: product.title, class: 'bare-card__image', label: product.title, width: 800, height: 1000, variant: 'card' }}
+  <h3 class="bare-card__title">{{ product.title }}</h3>
+  <p class="bare-price">
+    <span>{{ product.price | money }}</span>
+    {%- if product.compare_at_price.amount > product.price.amount -%}<del>{{ product.compare_at_price | money }}</del>{%- endif -%}
+  </p>
+</a>

@@ -1,0 +1,29 @@
+{%- comment -%} Products in a grid, under an optional heading. `section.products` arrives scoped: the collection, ids, sort and limit the merchant chose. {%- endcomment -%}
+<section class="bare-wrap bare-section">
+  {%- if section.settings.title != blank -%}<h2 class="bare-heading">{{ section.settings.title }}</h2>{%- endif -%}
+  {%- if section.products.size == 0 -%}
+  <p class="bare-empty">{{ 'products.empty' | t }}</p>
+  {%- else -%}
+  <div class="bare-grid">
+    {%- for product in section.products -%}{% render 'product-card', product: product %}{%- endfor -%}
+  </div>
+  {%- endif -%}
+</section>
+{% schema %}
+{
+  "name": "Product grid",
+  "default": true,
+  "purpose": "Products in a responsive grid",
+  "settings": [
+    { "id": "title", "type": "string" },
+    { "id": "limit", "type": "int" },
+    { "id": "collection", "type": "string", "note": "collection slug" },
+    { "id": "ids", "type": "string[]", "note": "product ids" },
+    { "id": "sort", "type": "enum", "options": ["latest", "popular", "price_low", "price_high"] }
+  ],
+  "editable": ["space.density", "image.fit", "image.radius"],
+  "best_for": ["product"],
+  "auto_pick": true,
+  "shape": "grid"
+}
+{% endschema %}

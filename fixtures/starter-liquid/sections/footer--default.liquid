@@ -1,0 +1,42 @@
+{%- comment -%}
+  The footer: the store's name and tagline, link columns the merchant writes, the copyright and Queek's credit. `powered-by` is required in every
+  footer: it draws the credit and the shopper's cookie preferences link, and a merchant can turn the credit off in Display.
+{%- endcomment -%}
+{%- assign heading = settings.footer.heading | default: shop.name -%}
+{%- assign tagline = settings.footer.tagline | strip_markdown -%}
+{%- if tagline == blank -%}{%- assign tagline = shop.tagline | strip_markdown -%}{%- endif -%}
+{%- assign rights = settings.footer.copyright | strip_markdown -%}
+{%- if rights == blank -%}{%- assign rights = 'footer.rights' | t: year: shop.year, name: shop.name -%}{%- endif -%}
+<footer class="bare-footer">
+  <div class="bare-wrap">
+    <div class="bare-footer__brand">
+      <strong>{{ heading }}</strong>
+      {%- if tagline != blank -%}<p>{{ tagline }}</p>{%- endif -%}
+    </div>
+    {%- if settings.footer.columns.size > 0 -%}
+    <div class="bare-footer__columns">
+      {%- for column in settings.footer.columns -%}
+      <div>
+        <strong>{{ column.heading }}</strong>
+        <div class="bare-prose">{{ column.content | markdown }}</div>
+      </div>
+      {%- endfor -%}
+    </div>
+    {%- endif -%}
+    <div class="bare-footer__bottom"><span>{{ rights }}</span> {% island 'powered-by' %}</div>
+  </div>
+</footer>
+{% schema %}
+{
+  "name": "Footer",
+  "default": true,
+  "purpose": "Store details, link columns, copyright and the Queek credit",
+  "settings": [
+    { "id": "heading", "type": "string" },
+    { "id": "tagline", "type": "string" },
+    { "id": "columns", "type": "object[]", "of": [ { "id": "heading", "type": "string" }, { "id": "content", "type": "markdown" } ], "note": "[{heading, content}]" },
+    { "id": "copyright", "type": "string" }
+  ],
+  "editable": ["color.accent", "type", "space.density"]
+}
+{% endschema %}

@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 
 export interface Identity {
@@ -10,7 +10,7 @@ export interface Identity {
 /** The skeleton's identity, as the starter ships it. */
 export const SKELETON: Identity = { slug: 'bare', prefix: 'bare', name: 'Bare' };
 
-const TEXT = new Set(['.ts', '.tsx', '.css', '.json', '.md', '.mdx']);
+const TEXT = new Set(['.ts', '.tsx', '.css', '.json', '.md', '.mdx', '.liquid']);
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
@@ -107,9 +107,13 @@ function walk(dir: string): string[] {
   });
 }
 
-/** Rename every text file of a theme folder in place. */
-export function renameTheme(themeDir: string, from: Identity, to: Identity): void {
-  for (const path of walk(themeDir)) {
+/**
+ * Rename every text file of a theme folder in place. `only` limits it to those entries of the folder (files or folders),
+ * for a theme that is its project's root and sits beside files that are not its own (the README, `docs/`).
+ */
+export function renameTheme(themeDir: string, from: Identity, to: Identity, only?: readonly string[]): void {
+  const paths = only ? only.flatMap((entry) => (existsSync(join(themeDir, entry)) ? (statSync(join(themeDir, entry)).isDirectory() ? walk(join(themeDir, entry)) : TEXT.has(extname(entry)) ? [join(themeDir, entry)] : []) : [])) : walk(themeDir);
+  for (const path of paths) {
     const before = readFileSync(path, 'utf8');
     const after = renameContent(before, extname(path), from, to);
     if (after !== before) writeFileSync(path, after);
