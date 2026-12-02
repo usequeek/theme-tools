@@ -1,6 +1,6 @@
 import { LoginNeededError } from './app-api.js';
 import { resolveTokens, type FlowIO } from './app-session.js';
-import { businessesOf, confirmationOf, EXIT_NEEDS_APPROVAL, EXIT_NOT_APPROVED, nearMatches, QueekMcp, waitForConfirmation, type Business, type Confirmation, type McpTool, type WaitClock } from './queek-mcp.js';
+import { asRecord, businessesOf, confirmationOf, EXIT_NEEDS_APPROVAL, EXIT_NOT_APPROVED, nearMatches, QueekMcp, waitForConfirmation, type Business, type Confirmation, type McpTool, type WaitClock } from './queek-mcp.js';
 import { readDefaultStore } from './store-config.js';
 
 /**
@@ -138,9 +138,9 @@ export async function runCall(mcp: QueekMcp, options: CallOptions, io: Pick<Flow
   return { payload: withNext(result.payload, next, confirmation), exit: EXIT_NOT_APPROVED };
 }
 
-/** The tool's own JSON with a plain-English `next` for the agent, plus the link and code when the host left them out. */
+/** The tool's own result (a non-object one under `result`) with a plain-English `next` for the agent, plus the link and code when the host left them out. */
 function withNext(payload: unknown, next: string, confirmation: Confirmation): unknown {
-  const record = payload !== null && typeof payload === 'object' && !Array.isArray(payload) ? (payload as Record<string, unknown>) : {};
+  const record = asRecord(payload) ?? (payload === null || payload === undefined ? {} : { result: payload });
   return {
     ...record,
     ...(record.confirm_url === undefined && confirmation.url !== null ? { confirm_url: confirmation.url } : {}),
@@ -155,13 +155,13 @@ export interface ArgsInput {
   /** `--args-file`. */
   file?: string;
   readFile: (path: string) => string;
-  /** Reads piped stdin; `patient` waits for it to end, otherwise it gives up quickly when nothing is piped. */
-  readStdin: (patient: boolean) => Promise<string>;
+  /** Reads stdin to its end; called only for the `-` argument. */
+  readStdin: () => Promise<string>;
 }
 
 /**
  * The tool arguments from exactly one place: inline JSON, `--args-file`, or
- * stdin (`-`, or no argument at all with JSON piped in). Anything else is an
+ * stdin (`-` only; stdin is never read otherwise). Anything else is an
  * error that says what to do; the result is always one JSON object.
  */
 export async function resolveToolArgs(input: ArgsInput): Promise<Record<string, unknown>> {
@@ -183,11 +183,12 @@ export async function resolveToolArgs(input: ArgsInput): Promise<Record<string, 
     text = inline;
     label = 'The arguments';
   } else {
-    text = await input.readStdin(stdinWanted);
+    text = stdinWanted ? await input.readStdin() : '';
     label = 'The arguments from stdin';
   }
   if (text.trim() === '') {
     if (stdinWanted) throw new Error('Nothing came in on stdin. Pipe one JSON object, e.g. `echo \'{"limit":5}\' | queek call list_products -`.');
+    if (input.file !== undefined) throw new Error(`${label} is empty. Put one JSON object in the file, e.g. {"limit":5}.`);
     return {};
   }
   let parsed: unknown;
@@ -200,42 +201,13 @@ export async function resolveToolArgs(input: ArgsInput): Promise<Record<string, 
   return parsed as Record<string, unknown>;
 }
 
-const STDIN_FIRST_BYTE_MS = 1000;
-
-/**
- * Piped stdin as text. A terminal has nothing to read. With `patient` (the `-`
- * argument) it waits for the pipe to end; without it (no argument given) it
- * gives up after a second of silence, so a shell that leaves stdin open never
- * hangs a plain `queek call <tool>`.
- */
-export function readStdinText(patient: boolean, stream: NodeJS.ReadStream = process.stdin, firstByteMs: number = STDIN_FIRST_BYTE_MS): Promise<string> {
-  if (!patient && stream.isTTY) return Promise.resolve('');
+/** All of stdin as text, read to its end (the `-` argument). */
+export function readStdinText(stream: NodeJS.ReadableStream = process.stdin): Promise<string> {
   return new Promise((done, fail) => {
     const chunks: Buffer[] = [];
-    let timer: NodeJS.Timeout | undefined;
-    const finish = (): void => {
-      if (timer) clearTimeout(timer);
-      stream.off('data', onData);
-      stream.off('end', finish);
-      stream.off('error', onError);
-      stream.pause();
-      done(Buffer.concat(chunks).toString('utf8'));
-    };
-    const onError = (error: Error): void => {
-      if (timer) clearTimeout(timer);
-      fail(error);
-    };
-    const onData = (chunk: Buffer | string): void => {
-      if (timer) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
-      chunks.push(Buffer.from(chunk));
-    };
-    stream.on('data', onData);
-    stream.once('end', finish);
-    stream.once('error', onError);
-    if (!patient) timer = setTimeout(finish, firstByteMs);
+    stream.on('data', (chunk: Buffer | string) => chunks.push(Buffer.from(chunk)));
+    stream.once('end', () => done(Buffer.concat(chunks).toString('utf8')));
+    stream.once('error', fail);
   });
 }
 
@@ -244,11 +216,11 @@ const firstLine = (text: string): string => {
   return line.length > 100 ? `${line.slice(0, 99)}…` : line;
 };
 
-/** `queek tools`: the instructions block (when the server sent any), then one line per tool. */
-export function describeToolList(instructions: string | null, tools: McpTool[]): string {
-  const lines = tools.map((tool) => `${tool.name}  ${firstLine(tool.description)}`.trimEnd());
-  return instructions ? [`Queek OS instructions\n---------------------\n${instructions}\n`, ...lines].join('\n') : lines.join('\n');
-}
+/** The heading block `queek tools` prints (on stderr) above the tool list. */
+export const describeInstructions = (instructions: string): string => `Queek OS instructions\n---------------------\n${instructions}\n`;
+
+/** `queek tools`: one line per tool. */
+export const describeToolList = (tools: McpTool[]): string => tools.map((tool) => `${tool.name}  ${firstLine(tool.description)}`.trimEnd()).join('\n');
 
 /** `queek tools <name>`: the tool's full description and input schema. */
 export function describeTool(tool: McpTool): string {

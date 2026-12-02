@@ -1,12 +1,12 @@
 import { Args } from '@oclif/core';
 import { BaseCommand } from '../lib/base-command.js';
-import { describeTool, describeToolList, findTool, openMcp } from '../lib/mcp-command.js';
+import { describeInstructions, describeTool, describeToolList, findTool, openMcp } from '../lib/mcp-command.js';
 import type { McpTool } from '../lib/queek-mcp.js';
 
 export default class Tools extends BaseCommand {
   static override summary = 'List the Queek tools you can run with `queek call`, or show one.';
 
-  static override description = 'Starts with the Queek OS instructions (the rules for using the tools; also `queek instructions`), then the tools, one line each. Give a tool name to see its full description and input schema. --json adds `instructions` and every tool\'s full description and input schema.';
+  static override description = 'Prints the Queek OS instructions (the rules for using the tools; also `queek instructions`) on stderr, then the tools, one line each on stdout. Give a tool name to see its full description and input schema. --json adds `instructions` and every tool\'s full description and input schema.';
 
   static override examples = ['<%= config.bin %> <%= command.id %>', '<%= config.bin %> <%= command.id %> --json', '<%= config.bin %> <%= command.id %> list_products'];
 
@@ -31,7 +31,8 @@ export default class Tools extends BaseCommand {
         this.log(describeTool(tool));
         return { instructions, tool };
       }
-      this.log(describeToolList(instructions, tools));
+      if (instructions) this.logToStderr(describeInstructions(instructions));
+      this.log(describeToolList(tools));
       return { instructions, tools };
     } finally {
       await mcp.close();

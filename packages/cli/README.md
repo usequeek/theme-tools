@@ -159,16 +159,16 @@ queek stores                      # p_id, name and live/dev for each store
 queek store use 1095              # the default store (one store is used automatically)
 queek store                       # show the default
 queek instructions                # the rules Queek gives an AI for using the tools (--json too)
-queek tools                       # the instructions, then the tools, one line each (--json: full schemas)
+queek tools                       # the tools, one line each; instructions go to stderr (--json: both, full schemas)
 queek tools list_products         # one tool: its description and input schema (--json too)
 queek call get_store_overview     # run a tool, print its JSON
 queek call list_products '{"limit":5}' --store 1095
 queek call create_product --args-file product.json        # arguments from a file
-echo '{"limit":5}' | queek call list_products -           # or from stdin (`-`, or no argument)
+echo '{"limit":5}' | queek call list_products -           # or from stdin (the `-` argument)
 queek call update_product '{"...":"..."}' --wait   # wait for your approval of a sensitive change
 ```
 
-Pass the arguments exactly one way: inline JSON, `--args-file <path>`, or stdin. An AI agent
+Pass the arguments exactly one way: inline JSON, `--args-file <path>`, or stdin (`-`; stdin is read only then). An AI agent
 driving the CLI should run `queek instructions` first: they are the same rules an AI
 connector receives (name items as listed, never invent URLs, destructive changes need the
 merchant's approval, which store to act on).

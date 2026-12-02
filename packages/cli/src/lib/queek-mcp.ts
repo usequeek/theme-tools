@@ -153,7 +153,7 @@ function payloadOf(raw: RawResult): unknown {
   }
 }
 
-const asRecord = (value: unknown): Record<string, unknown> | null =>
+export const asRecord = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 
 /** A sensitive write that waits for the person: `{requires_confirmation, confirm_url, pending:{code}}`. */
