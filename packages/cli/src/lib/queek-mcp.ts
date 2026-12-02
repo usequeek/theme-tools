@@ -46,6 +46,8 @@ export interface McpOptions {
   /** The store p_id sent as `X-Queek-Store` on every request. */
   store?: string;
   clientVersion?: string;
+  /** The scopes the session was granted (space-separated), for hints only. */
+  scope?: string;
   fetchImpl?: FetchImpl;
 }
 
@@ -57,6 +59,11 @@ export class QueekMcp {
 
   constructor(private readonly options: McpOptions) {
     this.store = options.store;
+  }
+
+  /** Whether the session was granted the developer scope (dev stores, apps, themes). */
+  isDeveloper(): boolean {
+    return (this.options.scope ?? '').split(/\s+/).includes('developer-cli');
   }
 
   setStore(store: string | undefined): void {
@@ -166,7 +173,7 @@ export interface BusinessPage {
   hasMore: boolean;
 }
 
-/** One page of `list_my_businesses`: `{data: [{p_id, name, kind, …}], has_more}`. */
+/** One page of `list_my_businesses`: `{data: [{p_id, name, kind, …}], meta: {has_more}}`. */
 export function businessesOf(payload: unknown): BusinessPage {
   const record = asRecord(payload);
   const rows = Array.isArray(record?.data) ? (record.data as unknown[]) : [];
@@ -180,7 +187,7 @@ export function businessesOf(payload: unknown): BusinessPage {
       kind: row.kind === 'live' || row.kind === 'dev' ? row.kind : 'unknown',
     });
   }
-  return { stores, hasMore: record?.has_more === true };
+  return { stores, hasMore: asRecord(record?.meta)?.has_more === true };
 }
 
 export const EXIT_NEEDS_APPROVAL = 3;

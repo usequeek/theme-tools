@@ -9,7 +9,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { DeveloperApi, type FetchImpl } from '../src/lib/app-api.js';
 import { LOGIN_SCOPE } from '../src/lib/app-auth.js';
 import { canOpenBrowser } from '../src/lib/app-session.js';
-import { chooseStore, listBusinesses, runCall } from '../src/lib/mcp-command.js';
+import { chooseStore, listBusinesses, noStoresMessage, runCall } from '../src/lib/mcp-command.js';
 import { businessesOf, confirmationOf, QueekMcp, STORE_HEADER, type WaitClock } from '../src/lib/queek-mcp.js';
 import { readDefaultStore, writeDefaultStore } from '../src/lib/store-config.js';
 
@@ -81,7 +81,7 @@ async function connect(store?: string, source = tokens()): Promise<QueekMcp> {
 }
 
 const ROWS = [{ p_id: 1095, name: 'Mama Put', status: 'active', access: 'owner', kind: 'live' }, { p_id: 2200, name: 'Demo', status: 'active', access: 'owner', kind: 'dev' }];
-const STORES = { data: ROWS, has_more: false };
+const STORES = { data: ROWS, meta: { page: 1, has_more: false } };
 const logs = (): { lines: string[]; io: { logError: (line: string) => void } } => {
   const lines: string[] = [];
   return { lines, io: { logError: (line) => lines.push(line) } };
@@ -98,7 +98,9 @@ describe('stores', () => {
       stores: [{ p_id: '1095', name: 'Mama Put', kind: 'live' }, { p_id: '2200', name: 'Demo', kind: 'dev' }],
       hasMore: false,
     });
-    expect(businessesOf({ data: [{ p_id: 7, name: 'X' }], has_more: true })).toEqual({ stores: [{ p_id: '7', name: 'X', kind: 'unknown' }], hasMore: true });
+    expect(businessesOf({ data: [{ p_id: 7, name: 'X' }], meta: { page: 1, has_more: true } })).toEqual({ stores: [{ p_id: '7', name: 'X', kind: 'unknown' }], hasMore: true });
+    // has_more at the top level is not the contract: paging lives in meta
+    expect(businessesOf({ data: [], has_more: true }).hasMore).toBe(false);
     expect(businessesOf({ businesses: ROWS })).toEqual({ stores: [], hasMore: false });
   });
 
@@ -106,7 +108,7 @@ describe('stores', () => {
     const pages: unknown[] = [];
     state.handlers.list_my_businesses = (args) => {
       pages.push(args.page);
-      return args.page === 1 ? { data: [ROWS[0]], has_more: true } : { data: [ROWS[1]], has_more: false };
+      return args.page === 1 ? { data: [ROWS[0]], meta: { page: 1, has_more: true } } : { data: [ROWS[1]], meta: { page: 2, has_more: false } };
     };
     const mcp = await connect();
     expect((await listBusinesses(mcp)).map((store) => store.p_id)).toEqual(['1095', '2200']);
@@ -114,9 +116,28 @@ describe('stores', () => {
     await mcp.close();
   });
 
+  it('accepts a store on page 2 of a 21-per-page list (store use)', async () => {
+    const all = Array.from({ length: 25 }, (_, index) => ({ p_id: 3000 + index, name: `Store ${index}`, status: 'active', access: 'owner', kind: 'live' }));
+    state.handlers.list_my_businesses = (args) => (args.page === 1
+      ? { data: all.slice(0, 21), meta: { page: 1, has_more: true } }
+      : { data: all.slice(21), meta: { page: 2, has_more: false } });
+    const mcp = await connect();
+    const stores = await listBusinesses(mcp);
+    expect(stores).toHaveLength(25);
+    expect(stores.find((store) => store.p_id === '3024')?.name).toBe('Store 24');
+    await mcp.close();
+  });
+
+  it('only points a developer at dev-store create when there are no stores', () => {
+    const developer = new QueekMcp({ tokens: tokens(), scope: 'developer-cli merchant:read merchant:write' });
+    const owner = new QueekMcp({ tokens: tokens(), scope: 'merchant:read merchant:write' });
+    expect(noStoresMessage(developer)).toContain('queek dev-store create');
+    expect(noStoresMessage(owner)).toBe('You have no stores yet. Open one from your Queek dashboard first.');
+  });
+
   it('stops at 20 pages even if the host keeps saying has_more', async () => {
     let calls = 0;
-    state.handlers.list_my_businesses = () => ({ data: [ROWS[0]], has_more: (calls += 1) > 0 });
+    state.handlers.list_my_businesses = () => ({ data: [ROWS[0]], meta: { page: calls + 1, has_more: (calls += 1) > 0 } });
     const mcp = await connect();
     expect(await listBusinesses(mcp)).toHaveLength(20);
     expect(calls).toBe(20);
@@ -125,7 +146,7 @@ describe('stores', () => {
 
   it('auto-picks the only store, never a guess among several', async () => {
     isolatedHome();
-    state.handlers.list_my_businesses = () => ({ data: [ROWS[0]], has_more: false });
+    state.handlers.list_my_businesses = () => ({ data: [ROWS[0]], meta: { page: 1, has_more: false } });
     const one = await connect();
     expect(await chooseStore(one, undefined)).toBe('1095');
     await one.close();

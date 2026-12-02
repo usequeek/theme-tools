@@ -1,5 +1,5 @@
 import { BaseCommand } from '../lib/base-command.js';
-import { describeStores, listBusinesses, openMcp } from '../lib/mcp-command.js';
+import { describeStores, listBusinesses, noStoresMessage, openMcp } from '../lib/mcp-command.js';
 import type { Business } from '../lib/queek-mcp.js';
 import { readDefaultStore } from '../lib/store-config.js';
 
@@ -17,7 +17,7 @@ export default class Stores extends BaseCommand {
     try {
       const stores = await listBusinesses(mcp).catch((error: unknown) => this.failWith(error));
       const current = readDefaultStore()?.p_id ?? (stores.length === 1 ? stores[0].p_id : null);
-      if (stores.length === 0) this.log('No stores yet. Create a dev store with `queek dev-store create`.');
+      if (stores.length === 0) this.log(noStoresMessage(mcp));
       else this.log(describeStores(stores.map((store) => ({ ...store, name: `${store.name}${store.kind === 'unknown' ? '' : `  [${store.kind}]`}${store.p_id === current ? '  *' : ''}` }))));
       return { stores, default_store: current };
     } finally {

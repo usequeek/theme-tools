@@ -14,7 +14,7 @@ export async function openMcp(io: FlowIO, clientVersion: string, store?: string)
   if (granted !== '' && !granted.split(/\s+/).includes('merchant:read')) {
     throw new LoginNeededError('This sign-in was made before stores were included — run `queek auth login` again.');
   }
-  const mcp = new QueekMcp({ tokens, clientVersion, store });
+  const mcp = new QueekMcp({ tokens, clientVersion, store, scope: granted });
   await mcp.connect();
   return mcp;
 }
@@ -34,6 +34,10 @@ export async function listBusinesses(mcp: QueekMcp): Promise<Business[]> {
   return stores;
 }
 
+/** What to say to a person with no stores: only developers can create a dev store from here. */
+export const noStoresMessage = (mcp: QueekMcp): string =>
+  mcp.isDeveloper() ? 'You have no stores yet. Create a dev store with `queek dev-store create`.' : 'You have no stores yet. Open one from your Queek dashboard first.';
+
 export const describeStores = (stores: Business[]): string => stores.map((store) => `  ${store.p_id}  ${store.name}`).join('\n');
 
 /**
@@ -48,7 +52,7 @@ export async function chooseStore(mcp: QueekMcp, flag: string | undefined): Prom
   if (saved) return saved.p_id;
   const stores = await listBusinesses(mcp);
   if (stores.length === 1) return stores[0].p_id;
-  if (stores.length === 0) throw new Error('You have no stores yet. Create a dev store with `queek dev-store create`, or sign in with the account that owns one.');
+  if (stores.length === 0) throw new Error(noStoresMessage(mcp));
   throw new Error(`You have ${stores.length} stores. Choose one with --store <p_id> or \`queek store use <p_id>\`:\n${describeStores(stores)}`);
 }
 
