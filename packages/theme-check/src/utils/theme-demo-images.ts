@@ -49,9 +49,11 @@ const LINK_HOSTS = new Set([
 
 /**
  * A key holds image content when any of its words names one. Words split on
- * `_`, `-` and camelCase boundaries, matched case-insensitively, so
- * `hero_image`, `heroImage` and `product-photos` all match while `imagery`
- * (no exact word) does not.
+ * `_`, `-`, whitespace and a lower-case letter followed by a capital, matched
+ * case-insensitively, so `hero_image`, `heroImage`, `product-photos` and
+ * `cover image` match while `imagery` (no exact word), `img2Url` and an
+ * acronym run such as `OGImage` do not. This is the reading the storefront's
+ * registry route and rehost gate have always used; one reading, not two.
  */
 const IMAGE_FIELD_WORDS = new Set([
   'image', 'images', 'img',
@@ -62,19 +64,16 @@ const IMAGE_FIELD_WORDS = new Set([
 ]);
 
 function keyWords(key: string): string[] {
-  return key
-    .split(/[_-]+/)
-    .flatMap((part) => part.split(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/))
-    .map((word) => word.toLowerCase());
+  return key.split(/[_\-\s]|(?<=[a-z])(?=[A-Z])/).map((word) => word.toLowerCase());
 }
 
 function isImageFieldKey(key: string): boolean {
   return keyWords(key).some((word) => IMAGE_FIELD_WORDS.has(word));
 }
 
+/** The generic leaf names whose meaning comes from the key that holds them (`images[].url`), exactly as written. */
 function isUrlOrSrcKey(key: string): boolean {
-  const lowered = key.toLowerCase();
-  return lowered === 'url' || lowered === 'src';
+  return key === 'url' || key === 'src';
 }
 
 export type RefKind = 'image' | 'link' | 'unknown';

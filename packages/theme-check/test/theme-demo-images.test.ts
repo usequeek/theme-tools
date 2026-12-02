@@ -68,6 +68,19 @@ describe('collectRefs image-field context', () => {
     expect(collectRefs({ 'product-photos': NEUTRAL })[0]).toMatchObject({ value: NEUTRAL, kind: 'image' });
   });
 
+  it("reads a key's words as the storefront's registry gate always has: whitespace splits, a capital after a capital or a digit does not", () => {
+    expect(collectRefs({ 'cover image': NEUTRAL })[0]).toMatchObject({ kind: 'image' });
+    expect(collectRefs({ imageURL: NEUTRAL })[0]).toMatchObject({ kind: 'image' });
+    for (const key of ['img2Url', 'OGImage', 'URLImage', 'photo1Url']) expect(collectRefs({ [key]: NEUTRAL })[0], key).toMatchObject({ kind: 'unknown' });
+  });
+
+  it('takes url and src from the key that holds them only as written: images[].url yes, URL and Src no', () => {
+    expect(collectRefs({ images: [{ url: NEUTRAL }] })[0]).toMatchObject({ kind: 'image' });
+    expect(collectRefs({ images: [{ src: NEUTRAL }] })[0]).toMatchObject({ kind: 'image' });
+    expect(collectRefs({ images: [{ URL: NEUTRAL }] })[0]).toMatchObject({ kind: 'unknown' });
+    expect(collectRefs({ url: NEUTRAL })[0]).toMatchObject({ kind: 'unknown' });
+  });
+
   it('leaves non-image keys unknown, even when they contain an image word as a substring', () => {
     expect(collectRefs({ video: NEUTRAL })[0]).toMatchObject({ value: NEUTRAL, kind: 'unknown' });
     expect(collectRefs({ cta_url: NEUTRAL })[0]).toMatchObject({ value: NEUTRAL, kind: 'unknown' });
