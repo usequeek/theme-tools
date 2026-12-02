@@ -161,6 +161,7 @@ export const uploadFilesRule: Rule = {
   id: 'upload/files',
   summary: 'An uploaded theme holds only theme files, declares itself in theme.config.json, and stays within the size limits',
   kind: 'static',
+  scope: 'theme',
   run(context) {
     const findings: Finding[] = uploadProblems(context).map((problem) => at(context, 'upload/files', 'reject', problem.path, null, problem.found, problem.fix));
     if (!context.exists(UPLOAD_CONFIG_FILE)) {

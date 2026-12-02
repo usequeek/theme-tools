@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { createWriteStream, readdirSync, readFileSync, statSync } from 'node:fs';
+import { createWriteStream, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { Flags } from '@oclif/core';
 import {
@@ -12,6 +13,8 @@ import {
 } from '@usequeek/theme-check';
 import yazl from 'yazl';
 import { BaseCommand } from '../lib/base-command.js';
+import { liquidProjectDir, packageAndCheck } from '../lib/liquid-check.js';
+import { writeLiquidZip } from '../lib/liquid-package.js';
 import { resolveProject, type Project } from '../lib/project.js';
 import { resolveCommandVocabulary, vocabularyFlags } from '../lib/vocabulary.js';
 
@@ -34,12 +37,14 @@ export interface PackageReport {
   sha256: string;
   errors: number;
   warnings: number;
+  /** A Liquid theme only: `path → sha256` of every file in the zip. */
+  files?: Record<string, string>;
 }
 
 export default class Package extends BaseCommand {
   static override summary = 'Zip your theme for submission.';
 
-  static override description = 'Writes <slug>.zip containing the theme folder (never node_modules, .queek or .git). It runs the check first and tells you if errors would block the submission.';
+  static override description = 'Writes <slug>.zip, the upload Queek checks and stores. A Liquid theme is packaged by the one Queek packager (its stylesheet and script bundled, fonts named by sha256) and checked on the packaged files; a React theme zips its theme folder (never node_modules, .queek or .git). It tells you if errors would block the submission.';
 
   static override examples = ['<%= config.bin %> <%= command.id %>', '<%= config.bin %> <%= command.id %> --output dist/my-theme.zip'];
 
@@ -52,6 +57,9 @@ export default class Package extends BaseCommand {
   async run(): Promise<PackageReport | void> {
     const { flags } = await this.parse(Package);
     this.setVerbose(flags.verbose as boolean | undefined);
+
+    const liquidDir = liquidProjectDir(flags.path);
+    if (liquidDir !== null) return this.packageLiquid(liquidDir, flags);
 
     let project: Project;
     let result: CheckResult;
@@ -100,5 +108,33 @@ export default class Package extends BaseCommand {
 
     this.log(`Packaged ${result.context.slug} → ${report.file}`);
     if (report.errors > 0) this.warn(`${report.errors} error(s) will block this submission — run \`queek theme check\` to see them.`);
+  }
+
+  /** A Liquid theme: the packaged tree is checked, then zipped from the same bytes (no directory entries, one fixed timestamp). */
+  private async packageLiquid(themeDir: string, flags: { output?: string; json?: boolean }): Promise<PackageReport | void> {
+    const work = mkdtempSync(join(tmpdir(), 'queek-theme-package-'));
+    try {
+      const { packaged, result } = await packageAndCheck({ themeDir, outDir: join(work, 'package') });
+      const out = resolve(flags.output ?? join(themeDir, `${packaged.slug}.zip`));
+      await writeLiquidZip(packaged.contents, out);
+      this.debug(`zip entries: ${packaged.files} (${packaged.rebuilt.css ? 'css built' : 'css reused'}, ${packaged.rebuilt.js ? 'js built' : 'js reused'})`);
+
+      const report: PackageReport = {
+        theme: packaged.slug,
+        file: relative(process.cwd(), out) || out,
+        bytes: statSync(out).size,
+        sha256: createHash('sha256').update(readFileSync(out)).digest('hex'),
+        ...summarize(result.findings),
+        files: packaged.map,
+      };
+      if (flags.json) return report;
+
+      this.log(`Packaged ${packaged.slug} ${packaged.version} → ${report.file}`);
+      if (report.errors > 0) this.warn(`${report.errors} error(s) will block this submission — run \`queek theme check\` to see them.`);
+    } catch (error) {
+      this.error((error as Error).message, { exit: 2 });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
   }
 }

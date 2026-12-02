@@ -3,7 +3,9 @@
  * against, as a library. The `queek theme check` command of
  * @usequeek/cli is its command-line front end.
  */
-export { checkTheme, checkUploadedTheme, rejects, RULES, UPLOAD_RULES, AT_SUBMISSION, type CheckOptions, type CheckResult, type CheckVocabulary, type UploadCheckOptions } from './run.js';
+export { checkTheme, checkUploadedTheme, rejects, scopeOf, RULES, UPLOAD_RULES, AT_SUBMISSION, type CheckOptions, type CheckResult, type CheckVocabulary, type UploadCheckOptions } from './run.js';
+// The incremental check: `file`-scope rules on the changed files, every `theme`-scope rule, the rest from a memo.
+export { checkUploadedFiles, createCheckMemo, BINARY_ASSET, type CheckMemo, type IncrementalResult } from './incremental.js';
 export {
   resolveVocabulary, vocabularyCacheDir, readCachedVocabulary, bundledVocabulary, bundledVersion,
   parseEndpointPayload, parseVocabularyData, VOCABULARY_URL, VOCABULARY_CACHE_TTL_MS,
@@ -31,7 +33,7 @@ export {
   type ConfigRuleLevel, type ProjectConfig,
 } from './config.js';
 export { editDistance, closestRuleId } from './utils/closest-id.js';
-export type { CheckEnv, Finding, Rule, Severity, ThemeContext, DemoStore, DeclaredDemo } from './types.js';
+export type { CheckEnv, FileScope, Finding, Rule, RuleScope, Severity, ThemeContext, DemoStore, DeclaredDemo } from './types.js';
 export { BUSINESS_KEYS, SERVICE_SLUGS, CATALOGUE, SUBCATEGORIES, ROOT_SERVICE, BUNDLED_VERSION, bundledVocabularyView, vocabularyViewOf, isBusinessKey, businessRoot, type VocabularyView } from './utils/business-vocabulary.js';
 export { TEMPLATE_COPY_PLACES, TEMPLATE_COPY_CLAIMS, TEMPLATE_COPY_SCHEDULES, copyViolations, isTestimonialSection, storeNameForms, type CopyScope } from './utils/template-copy.js';
 export { PRIMARY_DEMO_ID, DEMO_ID_FORMAT, demoFilesOf } from './utils/theme-demos.js';

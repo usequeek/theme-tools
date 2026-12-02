@@ -1,0 +1,11 @@
+{
+  "name": "Mini",
+  "slug": "mini",
+  "author": "Queek",
+  "description": "A tiny Liquid theme for the packager tests",
+  "version": "1.0.1",
+  "tags": ["test"],
+  "rank": 0,
+  "default_demo": { "template": "mini", "design_label": "Mini", "for": ["foods"], "label": "Mini", "description": "A tiny theme" },
+  "build": { "styles": ["fonts/fonts.css", "theme.css", "styles/home.css", "assets/liquid.css"] }
+}
