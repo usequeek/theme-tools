@@ -10,7 +10,8 @@
  *   config/settings_schema.json, locales/*.json, demos/*.{json,jpg}, demo.json, theme.jpg, screenshots.json
  *   fonts/*.woff2
  *   assets/theme.css         the `build.styles` files, in order, one after the other, each relative `url()` rewritten to
- *                            the shipped file's `<sha256><ext>` (a stored version is served by sha256 from one folder)
+ *                            the shipped file's `<sha256><ext>` (a stored version is served by sha256 from one folder),
+ *                            then minified by esbuild (the sheet blocks rendering: its size is every visitor's first paint)
  *   assets/theme.js          the theme's browser module bundled to ONE ES module (its `assets/js/*` imports inlined)
  *   assets/<other>           any other asset file
  *
@@ -20,7 +21,7 @@
 import { createHash } from 'node:crypto';
 import { createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
-import { build } from 'esbuild';
+import { build, transform } from 'esbuild';
 import yazl from 'yazl';
 
 const LIQUID_DIRS = ['layout', 'templates', 'sections', 'snippets'];
@@ -147,8 +148,10 @@ function stylesOf(themeDir: string, declared: unknown): readonly string[] {
  * The sheet: the style files' bytes one after the other, in order, a newline added to a file that lacks one so a rule
  * never runs into the next file's first line. Every relative `url()` naming a file of the package becomes that file's
  * sha256 name; one that leaves the theme or names a file the package does not ship is an error (it would 404 when served).
+ * The result is minified the way the storefront's image build minified a built-in theme's sheet (esbuild `transform`, CSS
+ * loader, `minify`, nothing else), after the `url()`s are rewritten, so the minifier sees the final names.
  */
-function sheetOf(themeDir: string, slug: string, styles: readonly string[], shipped: ReadonlyMap<string, string>, previous: LiquidPackageState['css'] | undefined): { bytes: Buffer; key: string; rebuilt: boolean } {
+async function sheetOf(themeDir: string, slug: string, styles: readonly string[], shipped: ReadonlyMap<string, string>, previous: LiquidPackageState['css'] | undefined): Promise<{ bytes: Buffer; key: string; rebuilt: boolean }> {
   const sources: Array<{ file: string; text: string }> = [];
   const seen = new Set<string>();
   for (const style of styles) {
@@ -177,6 +180,12 @@ function sheetOf(themeDir: string, slug: string, styles: readonly string[], ship
     });
     if (!text.endsWith('\n')) text += '\n';
     css += text;
+  }
+  try {
+    css = (await transform(css, { loader: 'css', minify: true, logLevel: 'silent' })).code;
+  } catch (error) {
+    const messages = (error as { errors?: Array<{ text: string }> }).errors?.map((problem) => problem.text);
+    throw new Error(`${slug}: the stylesheet does not parse: ${messages?.length ? messages.join('; ') : (error as Error).message}`);
   }
   return { bytes: Buffer.from(css), key, rebuilt: true };
 }
@@ -300,7 +309,7 @@ export async function packageLiquidTheme(options: LiquidPackageOptions): Promise
     shipped.set(`assets/${file}`, sha256(contents.get(`assets/${file}`)!));
   }
 
-  const sheet = sheetOf(themeDir, slug, styles, shipped, options.previous?.css);
+  const sheet = await sheetOf(themeDir, slug, styles, shipped, options.previous?.css);
   contents.set('assets/theme.css', sheet.bytes);
   const script = await scriptOf(themeDir, slug, options.previous?.js);
   if (script) contents.set('assets/theme.js', script.js.bytes);

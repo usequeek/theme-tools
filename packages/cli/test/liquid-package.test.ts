@@ -9,7 +9,9 @@ import { edit, LIQUID_FIXTURE, miniTheme, scratch } from './liquid-package-helpe
  * The one Liquid packager. Queek's storefront packaged its nine stored themes with its own script until this one replaced
  * it; `liquid-package.golden.json` is the `path → sha256` map that script (storefront fa2a547a, `scripts/liquid-theme-package.ts`)
  * wrote for the mini theme in `fixtures/liquid-package` (its `build.styles` is the CSS import list of the storefront's
- * `liquid.ts`), so this packager has to keep producing the bytes that script produced.
+ * `liquid.ts`), so this packager has to keep producing the bytes that script produced, except `assets/theme.css`: that sheet is
+ * now MINIFIED (deliberately: the storefront's image build served the minified sheet, and a stored version must not be
+ * heavier on the render-blocking path), so its golden entry is the sha256 of the minified bytes, changed on purpose.
  */
 
 const GOLDEN = JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures', 'liquid-package.golden.json'), 'utf8')) as Record<string, string>;
@@ -18,7 +20,7 @@ const changed = (before: Record<string, string>, after: Record<string, string>):
   [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((path) => before[path] !== after[path]).sort();
 
 describe('packageLiquidTheme', () => {
-  it('writes the same files, byte for byte, as the storefront packager it replaces', async () => {
+  it('writes the same files as the storefront packager it replaces, byte for byte but the sheet, which is minified now', async () => {
     const packaged = await pack(LIQUID_FIXTURE);
     expect(packaged.map).toEqual(GOLDEN);
     expect(packaged.files).toBe(Object.keys(GOLDEN).length);
@@ -31,17 +33,29 @@ describe('packageLiquidTheme', () => {
     const font = packaged.map['fonts/mini-latin.woff2'];
     const mark = packaged.map['assets/mark.svg'];
     expect(css).toContain(`url(${font}.woff2)`);
-    expect(css).toContain(`url("${font}.woff2")`);
     expect(css).toContain(`url(${mark}.svg)`);
     expect(css).not.toMatch(/url\([^)]*(?:fonts\/|\.\.\/|\.\/)/);
     expect(css.indexOf('@font-face')).toBeLessThan(css.indexOf('.theme-mini'));
     expect(css.indexOf('.theme-mini')).toBeLessThan(css.indexOf('.mini-home'));
     expect(css.indexOf('.mini-home')).toBeLessThan(css.indexOf('.mini-card'));
     expect(css).not.toContain('generated sheet of the source repo');
-    expect(css.endsWith('\n')).toBe(true);
     // A stylesheet that is not in build.styles stays a file of its own, for `asset_url`.
     expect(Object.keys(packaged.map)).toContain('assets/overlays.css');
     expect(Object.keys(packaged.map)).not.toContain('assets/liquid.css');
+  });
+
+  it('minifies the sheet, and every url() in it still names a file the package ships', async () => {
+    const source = { 'styles/home.css': '/* a comment */\n.mini-home {\n  padding: 1rem;\n  background: url( "../assets/mark.svg" ) no-repeat;\n}\n' };
+    const packaged = await pack(miniTheme(source));
+    const css = readFileSync(join(packaged.dir, 'assets', 'theme.css'), 'utf8');
+    expect(css).not.toMatch(/\/\*|\n\s|[{;:,]\s+\S/);
+    expect(css).toContain('.mini-home{padding:1rem;background:url(');
+
+    const urls = [...css.matchAll(/url\(\s*(['"]?)([^)'"]+)\1\s*\)/g)].map((match) => match[2]);
+    expect(urls.length).toBeGreaterThanOrEqual(3);
+    const shipped = new Map(Object.entries(packaged.map).filter(([path]) => /^(?:fonts|assets)\//.test(path)).map(([path, sha]) => [`${sha}${path.slice(path.lastIndexOf('.'))}`, path]));
+    for (const url of urls) expect(shipped.has(url), `${url} is a <sha256>.<ext> of a shipped file`).toBe(true);
+    expect(urls.filter((url) => url.endsWith('.woff2')).map((url) => shipped.get(url))).toEqual(['fonts/mini-latin.woff2', 'fonts/mini-latin.woff2']);
   });
 
   it('bundles theme.js to one module with its imports inlined', async () => {
@@ -84,7 +98,7 @@ describe('packageLiquidTheme', () => {
     const twin = { name: 'Mini', slug: 'mini', version: '1.0.1' };
     const theme = miniTheme({ 'theme.config.json': JSON.stringify(twin), 'assets/theme.css': '.sheet { color: red; }' });
     const css = readFileSync(join((await pack(theme)).dir, 'assets', 'theme.css'), 'utf8');
-    expect(css).toBe(`@font-face { font-family: "Mini Sans"; src: url(${GOLDEN['fonts/mini-latin.woff2']}.woff2) format("woff2"); font-display: swap; }\n.sheet { color: red; }\n`);
+    expect(css).toBe(`@font-face{font-family:Mini Sans;src:url(${GOLDEN['fonts/mini-latin.woff2']}.woff2) format("woff2");font-display:swap}.sheet{color:red}\n`);
     await expect(pack(miniTheme({ 'theme.config.json': JSON.stringify(twin), 'assets/theme.css': null, 'fonts/fonts.css': null }))).rejects.toThrow('no stylesheet');
   });
 
