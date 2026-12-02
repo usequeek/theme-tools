@@ -716,6 +716,41 @@ export const imgWidthAndHeightRule = liquidFileRule('liquid/img-width-and-height
   return findings;
 });
 
+/**
+ * A store photograph printed into a literal `<img>`: the output reads an image object (`product.featured_image`, `c.image`,
+ * `image.sources.card.src`), runs `image_url`, or the address names one of the store's sized copies (`-card.webp`). A theme's
+ * own files (`asset_url`) and the Smart Placeholder are not store photographs.
+ */
+const STORE_IMAGE_OUTPUT = /\{\{[^}]*(?:\|\s*image_url\b|\b(?:\w+_)?image\b|\.sources\.|\bsrc\b)[^}]*\}\}/;
+const SIZED_COPY = /-(?:thumb|card2x|card|w800|w1200|w1600|view)\.webp\b/;
+const IMAGE_ADDRESS_ATTRIBUTES = ['src', 'data-src'];
+
+export const imgSrcsetRule = liquidFileRule(
+  'liquid/img-srcset',
+  'a store photograph is drawn with `| image_tag` (or carries the srcset and sizes of its Image), never one fixed copy',
+  (context, file) => {
+    const findings: Finding[] = [];
+    walkFile(file, (node) => {
+      if (!isElement(node) || elementName(node) !== 'img') return;
+      const attributes = attributesOf(node);
+      const raw = (attribute: Node): string => file.source.slice(attribute.position?.start ?? 0, attribute.position?.end ?? 0);
+      const address = attributes.find((attribute) => IMAGE_ADDRESS_ATTRIBUTES.includes(attributeName(attribute) ?? ''));
+      if (!address) return;
+      const text = raw(address);
+      if (/\|\s*asset_url\b/.test(text) || !(STORE_IMAGE_OUTPUT.test(text) || SIZED_COPY.test(text))) return;
+      const names = new Set(attributes.map(attributeName));
+      const srcset = names.has('srcset') || names.has('data-srcset');
+      const sizes = names.has('sizes') || names.has('data-sizes');
+      if (srcset && sizes) return;
+      const missing = srcset ? '`sizes`' : sizes ? '`srcset`' : '`srcset` and `sizes`';
+      findings.push(atNode(context, 'liquid/img-srcset', 'reject', file, node,
+        `\`<img>\` shows a store photograph with no ${missing}, so every screen gets one fixed copy: soft on a sharp screen, heavy on a small one`,
+        "Draw it with `{{ image | image_tag: intent: 'card' }}`: it prints the Image's srcset and sizes. Name the intent for the box (`card`, `card2x`, `hero`, `section`), and pass `sizes:` when the box is not the intent's (a one-column phone grid is `(max-width: 560px) 100vw, …`). A hand-written `<img>` prints `image.sources.<intent>.srcset` and `.sizes` beside its `src`."));
+    });
+    return findings;
+  },
+);
+
 // ---------------------------------------------------------------------------------------------------------------------
 // theme variables
 
@@ -778,5 +813,5 @@ export const LIQUID_MARKUP_RULES: Rule[] = [
   syntaxErrorRule, unsupportedTagFilterRule, reservedWordRule, missingSnippetRule, missingAssetRule,
   jsonInAttributeRule, noInlineScriptRule, noRawTextInForeignRule, reservedAttributeRule,
   islandKnownRule, islandPlacementRule, layoutSingleRootRule, announcementClassRule, productMarkerRule,
-  maxFileSizeRule, nestingDepthRule, complexityRule, remoteAssetRule, imgWidthAndHeightRule, styleVarsRule,
+  maxFileSizeRule, nestingDepthRule, complexityRule, remoteAssetRule, imgWidthAndHeightRule, imgSrcsetRule, styleVarsRule,
 ];

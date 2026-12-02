@@ -302,6 +302,32 @@ describe('remote assets and image dimensions (warnings)', () => {
   });
 });
 
+describe('liquid/img-srcset', () => {
+  const rule = 'liquid/img-srcset';
+  it('rejects a store photograph printed as one fixed copy (the collection tile before carat 1.0.4 drew its card copy this way)', async () => {
+    const fixed = '<span class="ct-cats__media"><img src="{{ c.image.sources.card.src }}" alt="{{ c.title }}" width="800" height="800"></span>';
+    const copy = '<img src="/cdn/m/stores/1287/x/1000078518-card.webp" alt="" width="480" height="640">';
+    const url = '<img src="{{ product.featured_image | image_url: width: 600 }}" alt="" width="600" height="600">';
+    const lazy = '<img data-src="{{ image.sources.card.src }}" alt="" width="4" height="3">';
+    const noSizes = '<img src="{{ c.image.sources.card.src }}" srcset="{{ c.image.sources.card.srcset }}" alt="" width="4" height="3">';
+    for (const markup of [fixed, copy, url, lazy, noSizes]) {
+      const found = await check({ 'snippets/tile.liquid': markup }, rule);
+      expect(errors(found), markup).toHaveLength(1);
+    }
+    expect(errors(await check({ 'snippets/tile.liquid': noSizes }, rule))[0].found).toContain('no `sizes`');
+  });
+  it('passes the fixed tile (image_tag with its sizes), a hand-written img with srcset and sizes, theme assets and plain addresses', async () => {
+    const markups = [
+      "<span class=\"ct-cats__media\">{{ image | image_tag: intent: 'card2x', sizes: tile_sizes, alt: title, width: 800, height: 800 }}</span>",
+      '<img src="{{ c.image.sources.card.src }}" srcset="{{ c.image.sources.card.srcset }}" sizes="{{ c.image.sources.card.sizes }}" alt="" width="4" height="3">',
+      '<img class="x" alt="" width="4" height="3" data-src="{{ source.src }}" data-srcset="{{ source.srcset }}" data-sizes="{{ source.sizes }}">',
+      '<img src="{{ \'logo.svg\' | asset_url }}" alt="" width="4" height="3">',
+      '<img src="{{ a }}" alt="" width="4" height="3">',
+    ];
+    for (const markup of markups) expect(await check({ 'snippets/tile.liquid': markup }, rule), markup).toEqual([]);
+  });
+});
+
 describe('errors versus warnings', () => {
   it('the warning-only rules never reject, so a project may turn them off', async () => {
     const findings = await check({ 'snippets/extra.liquid': '<img src="{{ a }}" alt="">' });

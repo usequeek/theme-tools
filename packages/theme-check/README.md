@@ -102,6 +102,7 @@ Liquid files are read with an MIT-licensed Liquid and HTML parser, in strict mod
 | `liquid/complexity` | warning | file | branches and loops in a file add up to at most 120 |
 | `liquid/remote-asset` | warning | file | images, media and stylesheets come from the theme, not another host |
 | `liquid/img-width-and-height` | warning | file | a literal `<img>` has `width` and `height` |
+| `liquid/img-srcset` | error | file | a store photograph is drawn with `| image_tag`, or its `<img>` carries `srcset` and `sizes` |
 | `liquid/asset-size` | warning | theme | scripts under 10 KB gzip each, CSS under 100 KB gzip in total |
 | `liquid/logical-properties` | warning | theme | CSS uses logical properties so right-to-left languages mirror |
 
@@ -234,6 +235,10 @@ A warning for `<img>`, `<source>`, `<video>`, `<audio>`, `<script>` and styleshe
 ### `liquid/img-width-and-height`
 
 A warning for a literal `<img>` without `width` and `height`, which makes the page shift as it loads. `| image_tag` writes both.
+
+### `liquid/img-srcset`
+
+An error for a literal `<img>` (or a lazy one's `data-src`) showing a store photograph (an output that reads an image object, `image.sources.<intent>.src` or `| image_url`, or an address naming a sized copy such as `-card.webp`) without both `srcset` and `sizes` (`data-srcset`/`data-sizes` count). One fixed copy is soft on a sharp screen and heavy on a small one. Draw it with `{{ image | image_tag: intent: 'card' }}`, naming the intent for the box, and pass `sizes:` when the box is not the intent's: the kit's `card` sizes assume a two-column phone grid, so a one-column tile needs its own. A theme's own files (`| asset_url`) are not checked.
 
 ### `liquid/asset-size`
 
