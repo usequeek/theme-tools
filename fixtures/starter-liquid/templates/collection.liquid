@@ -3,7 +3,7 @@
   <header class="bare-collection__head">
     <h1 class="bare-title">{{ collection.title | strip_markdown }}</h1>
     {%- if collection.description != blank -%}<p class="bare-lead">{{ collection.description | strip_markdown }}</p>{%- endif -%}
-    {%- if collection.image -%}{{ collection.image | image_tag: intent: 'hero', sizes: '100vw', alt: collection.title, class: 'bare-collection__cover', label: collection.title, width: 1200, height: 600, variant: 'banner' }}{%- endif -%}
+    {%- if collection.image -%}{{ collection.image | image_tag: intent: 'hero', sizes: '(max-width: 1183px) calc(100vw - 32px), 1152px', alt: collection.title, class: 'bare-collection__cover', label: collection.title, width: 1200, height: 600, variant: 'banner' }}{%- endif -%}
   </header>
   {%- if collection.products.size == 0 -%}
   <p class="bare-empty">{{ 'collection.empty' | t }}</p>
