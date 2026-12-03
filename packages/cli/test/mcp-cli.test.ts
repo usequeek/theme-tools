@@ -216,6 +216,40 @@ describe('tools and call', () => {
     await mcp.close();
   });
 
+  it.each(['use_skill', 'get_business_timeline'])('%s needs no store, even with several stores and no default', async (tool) => {
+    isolatedHome();
+    state.handlers.list_my_businesses = () => STORES;
+    state.handlers[tool] = () => ({ ok: true });
+    const mcp = await connect();
+    const result = await runCall(mcp, { tool, args: {}, wait: false }, logs().io);
+    expect(result).toEqual({ payload: { ok: true }, exit: 0 });
+    expect(state.seen.map((call) => call.tool)).toEqual([tool]);
+    expect(state.seen[0].headers[STORE_HEADER.toLowerCase()]).toBeUndefined();
+    expect(state.seen[0].args).toEqual({});
+    await mcp.close();
+  });
+
+  it('use_skill works for a person with no stores', async () => {
+    isolatedHome();
+    state.handlers.list_my_businesses = () => ({ data: [], meta: { page: 1, has_more: false } });
+    state.handlers.use_skill = () => ({ ok: true });
+    const mcp = await connect();
+    const result = await runCall(mcp, { tool: 'use_skill', args: {}, wait: false }, logs().io);
+    expect(result.exit).toBe(0);
+    expect(state.seen.map((call) => call.tool)).toEqual(['use_skill']);
+    await mcp.close();
+  });
+
+  it('any other tool still asks for a store when there are several and no default', async () => {
+    isolatedHome();
+    state.handlers.list_my_businesses = () => STORES;
+    state.handlers.list_products = () => ({ ok: true });
+    const mcp = await connect();
+    await expect(runCall(mcp, { tool: 'list_products', args: {}, wait: false }, logs().io)).rejects.toThrow(/You have 2 stores/);
+    expect(state.seen.map((call) => call.tool)).toEqual(['list_my_businesses']);
+    await mcp.close();
+  });
+
   it('refreshes once on a 401 and carries on', async () => {
     isolatedHome();
     state.rejectStale = true;
