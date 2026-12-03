@@ -4,7 +4,7 @@
     <h1 class="bare-title">{{ article.title }}</h1>
     {% island 'post-meta' %}
   </header>
-  {%- if article.cover_image -%}{{ article.cover_image | image_tag: intent: 'hero', sizes: '100vw', alt: article.title, class: 'bare-article__cover', fetchpriority: 'high', loading: 'eager', label: article.title, width: 1200, height: 630, variant: 'banner' }}{%- endif -%}
+  {%- if article.cover_image -%}{{ article.cover_image | image_tag: intent: 'hero', sizes: '(max-width: 1183px) calc(100vw - 32px), 1152px', alt: article.title, class: 'bare-article__cover', fetchpriority: 'high', loading: 'eager', label: article.title, width: 1200, height: 630, variant: 'banner' }}{%- endif -%}
   {%- if article.excerpt != blank -%}<p class="bare-lead">{{ article.excerpt }}</p>{%- endif -%}
   {%- if article.content.size > 0 -%}<div class="bare-prose">{% island 'page-blocks' %}</div>{%- endif -%}
   {% island 'blog-share' %}

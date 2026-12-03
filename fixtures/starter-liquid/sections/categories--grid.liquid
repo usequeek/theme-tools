@@ -7,7 +7,7 @@
   <div class="bare-grid">
     {%- for collection in section.collections -%}
     <a href="{{ collection.url }}" class="bare-card">
-      {{ collection.image | image_tag: intent: 'card', alt: collection.title, class: 'bare-card__image', loading: 'lazy', label: collection.title, width: 800, height: 800, variant: 'square' }}
+      {{ collection.image | image_tag: intent: 'card2x', sizes: '(max-width: 503px) calc(100vw - 32px), (max-width: 751px) 50vw, (max-width: 999px) 33vw, 270px', alt: collection.title, class: 'bare-card__image', loading: 'lazy', label: collection.title, width: 800, height: 800, variant: 'square' }}
       <h3 class="bare-card__title">{{ collection.title | strip_markdown }}</h3>
       <span class="bare-muted">{{ 'categories.view' | t }}</span>
     </a>

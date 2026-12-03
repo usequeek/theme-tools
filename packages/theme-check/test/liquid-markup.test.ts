@@ -302,6 +302,62 @@ describe('remote assets and image dimensions (warnings)', () => {
   });
 });
 
+describe('liquid/img-srcset', () => {
+  const rule = 'liquid/img-srcset';
+  it('rejects a store photograph printed as one fixed copy (a collection tile drawing its card copy this way)', async () => {
+    const markups = [
+      '<span class="ct-cats__media"><img src="{{ c.image.sources.card.src }}" alt="{{ c.title }}" width="800" height="800"></span>',
+      '<img src="/cdn/m/stores/42/u/photo-card.webp" alt="" width="480" height="640">',
+      '<img src="{{ product.featured_image | image_url: width: 600 }}" alt="" width="600" height="600">',
+      '<img src="{{ c.image.url }}" alt="" width="4" height="3">',
+      '<img src="{{ product.images[1].url }}" alt="" width="4" height="3">',
+      '<img data-src="{{ image.sources.card.src }}" alt="" width="4" height="3">',
+      // a lazy loader: the placeholder is the theme's own file, the photograph waits in data-src
+      '<img src="{{ \'blank.gif\' | asset_url }}" data-src="{{ product.featured_image | image_url }}" alt="" width="4" height="3">',
+      '<img src="{{ c.image.sources.card.src }}" srcset="{{ c.image.sources.card.srcset }}" alt="" width="4" height="3">',
+    ];
+    for (const markup of markups) expect(errors(await check({ 'snippets/tile.liquid': markup }, rule)), markup).toHaveLength(1);
+    expect(errors(await check({ 'snippets/tile.liquid': markups[7] }, rule))[0].found).toContain('no `sizes`');
+  });
+  it('passes image_tag with its sizes, a hand-written img with srcset and sizes, a plain-address setting, a src variable, theme files and raw text', async () => {
+    const markups = [
+      "<span class=\"ct-cats__media\">{{ image | image_tag: intent: 'card2x', sizes: tile_sizes, alt: title, width: 800, height: 800 }}</span>",
+      '<img src="{{ c.image.sources.card.src }}" srcset="{{ c.image.sources.card.srcset }}" sizes="{{ c.image.sources.card.sizes }}" alt="" width="4" height="3">',
+      '<img class="x" alt="" width="4" height="3" data-src="{{ source.src }}"{% if source.srcset %} data-srcset="{{ source.srcset }}" data-sizes="{{ source.sizes }}"{% endif %}>',
+      '<img src="{{ section.settings.image }}" alt="" width="4" height="3">',
+      '<img src="{{ src }}" alt="" width="4" height="3">',
+      '<img src="{{ \'logo.svg\' | asset_url }}" alt="" width="4" height="3">',
+      '{% raw %}<img src="{{ item.image.url }}" alt="" width="4" height="3">{% endraw %}',
+    ];
+    for (const markup of markups) expect(await check({ 'snippets/tile.liquid': markup }, rule), markup).toEqual([]);
+  });
+});
+
+describe('liquid/full-bleed-image-intent', () => {
+  const rule = 'liquid/full-bleed-image-intent';
+  it('warns when a photograph as wide as the screen is drawn with an intent whose srcset stops at 1600 px (the carat slideshow before 1.0.4)', async () => {
+    for (const markup of [
+      "{{ slide.image | image_tag: intent: 'hero', sizes: '(max-width: 860px) and (min-height: 677px) and (max-aspect-ratio: 110/100) 110vh, (max-width: 1100px) 1458px, 100vw', alt: '' }}",
+      "{{ banner | image_tag: intent: 'hero', sizes: '(max-width: 1280px) calc(100vw - 32px), 1440px' }}",
+      "{{ banner | image_tag: sizes: '(max-width: 860px) 122vw, 100vw' }}",
+    ]) {
+      const found = await check({ 'snippets/hero.liquid': markup }, rule);
+      expect(warnings(found), markup).toHaveLength(1);
+      expect(errors(found)).toEqual([]);
+    }
+  });
+  it('passes the section intent, a box narrower than the screen and a sizes chosen in Liquid', async () => {
+    for (const markup of [
+      "{{ slide.image | image_tag: intent: 'section', sizes: '100vw' }}",
+      "{{ c.image | image_tag: intent: 'card2x', sizes: '(max-width: 560px) calc(100vw - 32px), 50vw' }}",
+      "{{ c.image | image_tag: intent: 'hero', sizes: tile_sizes }}",
+      // 100vw on a phone only: on a desktop the photograph is half the screen
+      "{{ p.image | image_tag: intent: 'hero', sizes: '(min-width: 900px) 50vw, 100vw' }}",
+      "{{ p.image | image_tag: intent: 'hero', sizes: '(max-width: 1100px) 100vw, 700px' }}",
+    ]) expect(await check({ 'snippets/hero.liquid': markup }, rule), markup).toEqual([]);
+  });
+});
+
 describe('errors versus warnings', () => {
   it('the warning-only rules never reject, so a project may turn them off', async () => {
     const findings = await check({ 'snippets/extra.liquid': '<img src="{{ a }}" alt="">' });

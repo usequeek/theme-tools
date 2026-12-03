@@ -8,7 +8,7 @@
 {%- assign href = slide.cta_url | default: routes.shop_url -%}
 {%- assign label = slide.cta_label | default: section.settings.cta_label -%}
 <section class="bare-banner">
-  {{ slide.url | image_tag: intent: 'hero', sizes: '100vw', alt: slide.alt, class: 'bare-banner__image', preload: true, loading: 'eager', label: heading, width: 1920, height: 800, variant: 'banner' }}
+  {{ slide.url | image_tag: intent: 'section', sizes: '(max-width: 911px) and (max-aspect-ratio: 107/100) 107vh, (max-width: 911px) 911px, 100vw', alt: slide.alt, class: 'bare-banner__image', preload: true, loading: 'eager', label: heading, width: 1920, height: 800, variant: 'banner' }}
   <div class="bare-wrap bare-banner__copy">
     {%- if heading != blank -%}<h2 class="bare-banner__title">{{ heading | strip_markdown }}</h2>{%- endif -%}
     {%- if line != blank -%}<p class="bare-lead">{{ line | strip_markdown }}</p>{%- endif -%}

@@ -716,6 +716,101 @@ export const imgWidthAndHeightRule = liquidFileRule('liquid/img-width-and-height
   return findings;
 });
 
+/**
+ * A store photograph printed into a literal `<img>`, judged only on what cannot be anything else: an output that picks one of an
+ * Image's sources (`image.sources.card.src`, `source.src`), reads an image object's `.url` (`c.image.url`, `product.images[1].url`,
+ * `product.featured_image.url`) or runs `image_url`, or an address naming one of the store's sized copies (`-card.webp`). A setting
+ * holding a plain address (`section.settings.image`), a variable named `src` and a theme's own files are not judged.
+ */
+const STORE_IMAGE_OUTPUT = /\|\s*image_url\b|\.sources\b|\bsources\[|\bsource\.src\b|\b(?:\w+_)?images?(?:\[[^\]]*\])?\.url\b/;
+const SIZED_COPY = /-(?:thumb|card2x|card|w800|w1200|w1600|view)\.webp\b/;
+const IMAGE_ADDRESS_ATTRIBUTES = new Set(['src', 'data-src']);
+
+/** Whether an attribute's value shows a store photograph: its Liquid outputs (not `{% raw %}` text) and its literal text. */
+function showsStorePhotograph(file: LiquidFile, value: unknown): boolean {
+  for (const part of (Array.isArray(value) ? value : []) as Node[]) {
+    if (part.type === 'TextNode' && SIZED_COPY.test(String(part.value))) return true;
+    if (part.type !== 'LiquidVariableOutput') continue;
+    const output = file.source.slice(part.position?.start ?? 0, part.position?.end ?? 0);
+    if (!/\|\s*asset_url\b/.test(output) && (STORE_IMAGE_OUTPUT.test(output) || SIZED_COPY.test(output))) return true;
+  }
+  return false;
+}
+
+export const imgSrcsetRule = liquidFileRule(
+  'liquid/img-srcset',
+  'a store photograph is drawn with `| image_tag` (or carries the srcset and sizes of its Image), never one fixed copy',
+  (context, file) => {
+    const findings: Finding[] = [];
+    walkFile(file, (node) => {
+      if (!isElement(node) || elementName(node) !== 'img') return;
+      const attributes = attributesOf(node);
+      if (!attributes.some((attribute) => IMAGE_ADDRESS_ATTRIBUTES.has(attributeName(attribute) ?? '') && showsStorePhotograph(file, attribute.value))) return;
+      const names = new Set(attributes.map(attributeName));
+      const srcset = names.has('srcset') || names.has('data-srcset');
+      const sizes = names.has('sizes') || names.has('data-sizes');
+      if (srcset && sizes) return;
+      const missing = srcset ? '`sizes`' : sizes ? '`srcset`' : '`srcset` and `sizes`';
+      findings.push(atNode(context, 'liquid/img-srcset', 'reject', file, node,
+        `\`<img>\` shows a store photograph with no ${missing}, so every screen gets one fixed copy: soft on a sharp screen, heavy on a small one`,
+        "Draw it with `{{ image | image_tag: intent: 'card' }}`: it prints the Image's srcset and sizes. Name the intent for the box (`card`, `card2x`, `hero`; `section` for a photograph as wide as the screen), and pass `sizes:` when the box is not the intent's (a one-column phone grid is `(max-width: 560px) 100vw, …`). A hand-written `<img>` prints `image.sources.<intent>.srcset` and `.sizes` beside its `src`."));
+    });
+    return findings;
+  },
+);
+
+/** The desktop the full-bleed check sizes against, and the CSS width from which DPR 2 needs more than the 1600 px copy. */
+const DESKTOP_WIDTH = 1440;
+const FULL_BLEED_CSS_WIDTH = 1200;
+
+/**
+ * The width a `sizes` string gives an image on a {@link DESKTOP_WIDTH} px screen: the first entry whose condition holds there
+ * (`min-width`/`max-width` in px joined by `and`; an entry with any other condition is skipped), its length in px (`Npx`, `Nvw`,
+ * or the vw and px terms of a `calc()`). Null when no entry can be read.
+ */
+export function desktopSizesWidth(sizes: string): number | null {
+  for (const entry of sizes.split(',').map((part) => part.trim()).filter(Boolean)) {
+    const condition = /^(\(.*\))\s+(\S.*)$/.exec(entry);
+    const length = condition ? condition[2] : entry;
+    if (condition) {
+      const features = condition[1].split(/\s+and\s+/i).map((feature) => /^\(\s*(min|max)-width\s*:\s*(\d+(?:\.\d+)?)px\s*\)$/i.exec(feature.trim()));
+      if (features.some((feature) => !feature)) continue;
+      if (!features.every((feature) => (feature![1].toLowerCase() === 'min' ? DESKTOP_WIDTH >= Number(feature![2]) : DESKTOP_WIDTH <= Number(feature![2])))) continue;
+    }
+    let width = 0;
+    let read = false;
+    for (const term of length.matchAll(/([+-]?)\s*(\d+(?:\.\d+)?)(vw|px)\b/g)) {
+      const value = Number(term[2]) * (term[3] === 'vw' ? DESKTOP_WIDTH / 100 : 1);
+      width += term[1] === '-' ? -value : value;
+      read = true;
+    }
+    return read ? width : null;
+  }
+  return null;
+}
+
+export const fullBleedIntentRule = liquidFileRule(
+  'liquid/full-bleed-image-intent',
+  'an `image_tag` whose `sizes` is 1200 px or wider on a 1440 px desktop uses `intent: \'section\'`, the one intent whose srcset ends at the original',
+  (context, file) => {
+    const findings: Finding[] = [];
+    walkFile(file, (node, ancestors) => {
+      if (node.type !== 'LiquidFilter' || node.name !== 'image_tag') return;
+      const named = new Map<string, Node>();
+      for (const arg of (node.args ?? []) as Node[]) if (arg.type === 'NamedArgument' && typeof arg.name === 'string') named.set(arg.name, arg.value as Node);
+      const sizes = named.get('sizes');
+      const intent = named.get('intent');
+      if (!sizes || sizes.type !== 'String' || (desktopSizesWidth(String(sizes.value)) ?? 0) < FULL_BLEED_CSS_WIDTH) return;
+      if (intent && intent.type === 'String' && intent.value === 'section') return;
+      const said = intent && intent.type === 'String' ? `\`intent: '${intent.value}'\`` : intent ? 'an intent chosen in Liquid' : 'the default `card` intent';
+      findings.push(atNode(context, 'liquid/full-bleed-image-intent', 'warn', file, node,
+        `\`| image_tag\` draws a photograph ${Math.round(desktopSizesWidth(String(sizes.value)) ?? 0)} CSS px wide on a 1440 px desktop (\`sizes: '${String(sizes.value).slice(0, 60)}'\`) with ${said}, whose srcset stops at 1600 px: at DPR 2 it needs twice that`,
+        "Use `intent: 'section'`: its srcset runs w1200, w1600 and the original when that is wider. Keep the `sizes` that describes the crop.", ancestors));
+    });
+    return findings;
+  },
+);
+
 // ---------------------------------------------------------------------------------------------------------------------
 // theme variables
 
@@ -778,5 +873,5 @@ export const LIQUID_MARKUP_RULES: Rule[] = [
   syntaxErrorRule, unsupportedTagFilterRule, reservedWordRule, missingSnippetRule, missingAssetRule,
   jsonInAttributeRule, noInlineScriptRule, noRawTextInForeignRule, reservedAttributeRule,
   islandKnownRule, islandPlacementRule, layoutSingleRootRule, announcementClassRule, productMarkerRule,
-  maxFileSizeRule, nestingDepthRule, complexityRule, remoteAssetRule, imgWidthAndHeightRule, styleVarsRule,
+  maxFileSizeRule, nestingDepthRule, complexityRule, remoteAssetRule, imgWidthAndHeightRule, imgSrcsetRule, fullBleedIntentRule, styleVarsRule,
 ];

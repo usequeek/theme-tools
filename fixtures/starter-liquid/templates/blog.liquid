@@ -8,7 +8,7 @@
   <div class="bare-grid">
     {%- for article in blog.articles -%}
     <a href="{{ article.url }}" class="bare-card">
-      {{ article.cover_image | image_tag: intent: 'card', alt: article.title, class: 'bare-card__image', label: article.title, width: 800, height: 500, variant: 'card' }}
+      {{ article.cover_image | image_tag: intent: 'card2x', sizes: '(max-width: 503px) calc(100vw - 32px), (max-width: 751px) 50vw, (max-width: 999px) 33vw, 270px', alt: article.title, class: 'bare-card__image', label: article.title, width: 800, height: 500, variant: 'card' }}
       <h2 class="bare-card__title">{{ article.title }}</h2>
       {%- if article.excerpt != blank -%}<p class="bare-card__text">{{ article.excerpt }}</p>{%- endif -%}
     </a>

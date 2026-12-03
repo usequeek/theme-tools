@@ -13,6 +13,7 @@ export const LIQUID_RULES: Rule[] = [...LIQUID_FILE_RULES, ...LIQUID_MARKUP_RULE
 export const LIQUID_WARNING_RULE_IDS: readonly string[] = [
   'liquid/schema-valid', 'liquid/island-known', 'liquid/js-boundary', 'liquid/page-kind-templates', 'liquid/logical-properties',
   'liquid/asset-size', 'liquid/cart-change-loop', 'liquid/nesting-depth', 'liquid/complexity', 'liquid/remote-asset', 'liquid/img-width-and-height',
+  'liquid/full-bleed-image-intent',
 ];
 
 export { LIQUID_ASSET_RULES, LIQUID_FILE_RULES, LIQUID_MARKUP_RULES };

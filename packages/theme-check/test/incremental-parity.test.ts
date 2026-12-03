@@ -79,7 +79,7 @@ describe('rule scope', () => {
     expect(scopes(liquid).file.sort()).toEqual([
       'liquid/syntax-error', 'liquid/unsupported-tag-filter', 'liquid/reserved-word', 'liquid/json-in-attribute', 'liquid/no-inline-script',
       'liquid/no-raw-text-in-foreign', 'liquid/reserved-attribute', 'liquid/island-known', 'liquid/island-placement', 'liquid/max-file-size',
-      'liquid/nesting-depth', 'liquid/complexity', 'liquid/remote-asset', 'liquid/img-width-and-height', 'liquid/style-vars',
+      'liquid/nesting-depth', 'liquid/complexity', 'liquid/remote-asset', 'liquid/img-width-and-height', 'liquid/img-srcset', 'liquid/full-bleed-image-intent', 'liquid/style-vars',
       'liquid/no-framework-section', 'liquid/reserved-page-templates', 'liquid/page-kind-templates', 'liquid/js-boundary', 'liquid/cart-change-loop',
     ].sort());
     expect(scopes(liquid).theme.sort()).toEqual([
