@@ -56,7 +56,7 @@ export async function chooseStore(mcp: QueekMcp, flag: string | undefined): Prom
   throw new Error(`You have ${stores.length} stores. Choose one with --store <p_id> or \`queek store use <p_id>\`:\n${describeStores(stores)}`);
 }
 
-/** Tools the host answers without a store (its `_STORELESS_TOOLS`, plus `use_skill`): never prompt for one, never send one unless `--store` says so. */
+/** Tools the host answers without a store (its `_STORELESS_TOOLS`, plus `use_skill`): never prompt for a store and never send one; a `store` inside the JSON args goes to the host unchanged. */
 const STORELESS_TOOLS = new Set(['list_my_businesses', 'get_business_timeline', 'use_skill']);
 
 export interface CallOptions {
