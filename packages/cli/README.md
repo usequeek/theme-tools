@@ -155,7 +155,9 @@ there which stores it covers and whether live stores may be changed.
 
 ```bash
 queek auth login                  # one approval; --device forces the code flow
-queek stores                      # p_id, name and live/dev for each store
+queek stores                      # p_id, name, live/dev and how you hold each store (owner, team, managed…)
+queek stores --owned              # only the stores you own
+queek stores --managed            # only the others: team, managed, picked as Queek staff
 queek store use 1095              # the default store (one store is used automatically)
 queek store                       # show the default
 queek instructions                # the rules Queek gives an AI for using the tools (--json too)
@@ -172,6 +174,12 @@ Pass the arguments exactly one way: inline JSON, `--args-file <path>`, or stdin 
 driving the CLI should run `queek instructions` first: they are the same rules an AI
 connector receives (name items as listed, never invent URLs, destructive changes need the
 merchant's approval, which store to act on).
+
+`queek stores` ends each row with how you hold the store: `owner`, `team`, `managed: <role>` (a
+Queek staff or partner grant), or `picked as Queek staff` (a Queek admin's own picks). `--owned`
+and `--managed` filter on that and cannot be combined; `--json` carries the raw `access` (and
+`role` when the server sends one). A server that does not say how you hold each store yet shows
+the list without that word, and the two flags explain they need a newer server.
 
 A change that needs the merchant's approval prints the approval link and code on stderr and
 exits 3; the JSON result carries `confirm_url`, the code and a `next` line saying what to do.

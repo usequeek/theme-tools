@@ -172,6 +172,36 @@ export interface Business {
   name: string;
   /** `live` or `dev`; `unknown` only while a host does not send `kind`. */
   kind: 'live' | 'dev' | 'unknown';
+  /** How the person holds the store (`owner`, `team`, `assigned`, `referred`, `admin`); absent while a host does not send it. */
+  access?: string;
+  /** The grant's role label (e.g. `Admin`), only when the host sends one. */
+  role?: string;
+}
+
+const MANAGED_ACCESS = new Set(['team', 'assigned', 'referred', 'admin']);
+
+/** `--owned` keeps `owner`; `--managed` keeps every other way of holding a store. */
+export const isOwned = (store: Business): boolean => store.access === 'owner';
+export const isManaged = (store: Business): boolean => store.access !== undefined && MANAGED_ACCESS.has(store.access);
+
+/** Short plain words for how a store is held; null while the host sends no `access`. A word this CLI does not know is shown as sent. */
+export function accessLabel(store: Business): string | null {
+  switch (store.access) {
+    case undefined:
+      return null;
+    case 'owner':
+      return 'owner';
+    case 'team':
+      return 'team';
+    case 'assigned':
+      return store.role ? `managed: ${store.role}` : 'assigned (Queek staff)';
+    case 'referred':
+      return store.role ? `managed: ${store.role}` : 'referred (partner)';
+    case 'admin':
+      return 'picked as Queek staff';
+    default:
+      return store.access;
+  }
 }
 
 export interface BusinessPage {
@@ -179,7 +209,7 @@ export interface BusinessPage {
   hasMore: boolean;
 }
 
-/** One page of `list_my_businesses`: `{data: [{p_id, name, kind, …}], meta: {has_more}}`. */
+/** One page of `list_my_businesses`: `{data: [{p_id, name, kind, access, …}], meta: {has_more}}`. */
 export function businessesOf(payload: unknown): BusinessPage {
   const record = asRecord(payload);
   const rows = Array.isArray(record?.data) ? (record.data as unknown[]) : [];
@@ -187,11 +217,14 @@ export function businessesOf(payload: unknown): BusinessPage {
   for (const entry of rows) {
     const row = asRecord(entry);
     if (!row || (typeof row.p_id !== 'number' && typeof row.p_id !== 'string')) continue;
-    stores.push({
+    const business: Business = {
       p_id: String(row.p_id),
       name: typeof row.name === 'string' ? row.name : String(row.p_id),
       kind: row.kind === 'live' || row.kind === 'dev' ? row.kind : 'unknown',
-    });
+    };
+    if (typeof row.access === 'string' && row.access !== '') business.access = row.access;
+    if (typeof row.role === 'string' && row.role !== '') business.role = row.role;
+    stores.push(business);
   }
   return { stores, hasMore: asRecord(record?.meta)?.has_more === true };
 }

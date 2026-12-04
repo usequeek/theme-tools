@@ -13,9 +13,10 @@ import { LOGIN_SCOPE } from '../src/lib/app-auth.js';
 import { canOpenBrowser } from '../src/lib/app-session.js';
 import Call from '../src/commands/call.js';
 import Instructions from '../src/commands/instructions.js';
+import Stores from '../src/commands/stores.js';
 import Tools from '../src/commands/tools.js';
 import { chooseStore, describeInstructions, describeTool, describeToolList, findTool, listBusinesses, noStoresMessage, openMcp, readStdinText, resolveToolArgs, runCall } from '../src/lib/mcp-command.js';
-import { businessesOf, confirmationOf, nearMatches, QueekMcp, STORE_HEADER, type WaitClock } from '../src/lib/queek-mcp.js';
+import { accessLabel, businessesOf, confirmationOf, nearMatches, QueekMcp, STORE_HEADER, type WaitClock } from '../src/lib/queek-mcp.js';
 import { readDefaultStore, writeDefaultStore } from '../src/lib/store-config.js';
 
 vi.mock('../src/lib/mcp-command.js', async (importOriginal) => {
@@ -108,13 +109,45 @@ const instantClock = (): WaitClock & { slept: number[] } => {
 describe('stores', () => {
   it('reads one page of list_my_businesses: p_id, name, kind, has_more', async () => {
     expect(businessesOf(STORES)).toEqual({
-      stores: [{ p_id: '1095', name: 'Mama Put', kind: 'live' }, { p_id: '2200', name: 'Demo', kind: 'dev' }],
+      stores: [{ p_id: '1095', name: 'Mama Put', kind: 'live', access: 'owner' }, { p_id: '2200', name: 'Demo', kind: 'dev', access: 'owner' }],
       hasMore: false,
     });
     expect(businessesOf({ data: [{ p_id: 7, name: 'X' }], meta: { page: 1, has_more: true } })).toEqual({ stores: [{ p_id: '7', name: 'X', kind: 'unknown' }], hasMore: true });
     // has_more at the top level is not the contract: paging lives in meta
     expect(businessesOf({ data: [], has_more: true }).hasMore).toBe(false);
     expect(businessesOf({ businesses: ROWS })).toEqual({ stores: [], hasMore: false });
+  });
+
+  it('keeps access and role when the host sends them, and neither when it does not', () => {
+    const page = businessesOf({
+      data: [
+        { p_id: 1, name: 'Mine', kind: 'live', access: 'owner' },
+        { p_id: 2, name: 'Granted', kind: 'live', access: 'assigned', role: 'Admin' },
+        { p_id: 3, name: 'Old', kind: 'live' },
+        { p_id: 4, name: 'Odd', kind: 'live', access: '', role: 7 },
+      ],
+      meta: { has_more: false },
+    });
+    expect(page.stores).toEqual([
+      { p_id: '1', name: 'Mine', kind: 'live', access: 'owner' },
+      { p_id: '2', name: 'Granted', kind: 'live', access: 'assigned', role: 'Admin' },
+      { p_id: '3', name: 'Old', kind: 'live' },
+      { p_id: '4', name: 'Odd', kind: 'live' },
+    ]);
+    expect(Object.keys(page.stores[2])).toEqual(['p_id', 'name', 'kind']);
+  });
+
+  it('says in short plain words how a store is held', () => {
+    const word = (access?: string, role?: string): string | null => accessLabel({ p_id: '1', name: 'X', kind: 'live', access, role });
+    expect(word('owner')).toBe('owner');
+    expect(word('team')).toBe('team');
+    expect(word('assigned', 'Admin')).toBe('managed: Admin');
+    expect(word('referred', 'Partner')).toBe('managed: Partner');
+    expect(word('assigned')).toBe('assigned (Queek staff)');
+    expect(word('referred')).toBe('referred (partner)');
+    expect(word('admin')).toBe('picked as Queek staff');
+    expect(word('someday')).toBe('someday');
+    expect(word(undefined)).toBeNull();
   });
 
   it('fetches every page, stopping when has_more is false', async () => {
@@ -647,6 +680,101 @@ describe('commands, run through oclif', () => {
     const out = await run(Call, ['refund_order', '{}', '--store', '1095']);
     expect(out.exit).toBe(3);
     expect(JSON.parse(out.stdout)).toMatchObject({ confirm_url: 'https://dash.queek.test/ai/confirm?c=abc', code: 'abc', next: expect.stringContaining('confirmation_status') });
+  });
+});
+
+describe('stores command', () => {
+  let config: Config;
+  beforeAll(async () => {
+    const root = mkdtempSync(join(tmpdir(), 'queek-oclif-root-'));
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'queek-test', version: '0.0.0', oclif: { bin: 'queek' } }));
+    config = await Config.load({ root });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const NEW_SERVER = {
+    data: [
+      { p_id: 1095, name: 'Mama Put', kind: 'live', access: 'owner' },
+      { p_id: 1200, name: 'Team Cafe', kind: 'live', access: 'team' },
+      { p_id: 1300, name: 'Client Shop', kind: 'live', access: 'assigned', role: 'Admin' },
+      { p_id: 1338, name: 'Picked Store', kind: 'live', access: 'admin' },
+      { p_id: 2200, name: 'Demo', kind: 'dev', access: 'owner' },
+    ],
+    meta: { page: 1, has_more: false },
+  };
+  const OLD_SERVER = { data: [{ p_id: 1095, name: 'Mama Put', kind: 'live' }, { p_id: 2200, name: 'Demo', kind: 'dev' }], meta: { page: 1, has_more: false } };
+
+  async function stores(argv: string[], listing: unknown): Promise<{ stdout: string; stderr: string; exit: number }> {
+    isolatedHome();
+    state.handlers.list_my_businesses = () => listing;
+    vi.mocked(openMcp).mockImplementation(async () => connect());
+    let stdout = '';
+    let stderr = '';
+    vi.spyOn(console, 'log').mockImplementation((...parts: unknown[]) => { stdout += `${parts.join(' ')}\n`; });
+    vi.spyOn(console, 'error').mockImplementation((...parts: unknown[]) => { stderr += `${parts.join(' ')}\n`; });
+    let exit = 0;
+    try {
+      await Stores.run(argv, config);
+    } catch (error) {
+      exit = (error as { oclif?: { exit?: number } }).oclif?.exit ?? 99;
+      stderr += (error as Error).message;
+    }
+    return { stdout, stderr, exit };
+  }
+
+  it('prints p_id, name, chip, then how each store is held', async () => {
+    const out = await stores([], NEW_SERVER);
+    expect(out.exit).toBe(0);
+    expect(out.stdout.trimEnd().split('\n')).toEqual([
+      '  1095  Mama Put  [live]  owner',
+      '  1200  Team Cafe  [live]  team',
+      '  1300  Client Shop  [live]  managed: Admin',
+      '  1338  Picked Store  [live]  picked as Queek staff',
+      '  2200  Demo  [dev]  owner',
+    ]);
+  });
+
+  it('--json carries the raw access and role', async () => {
+    const out = await stores(['--json'], NEW_SERVER);
+    const json = JSON.parse(out.stdout) as { stores: Array<{ p_id: string; access?: string; role?: string }> };
+    expect(json.stores.map((store) => [store.p_id, store.access, store.role])).toEqual([['1095', 'owner', undefined], ['1200', 'team', undefined], ['1300', 'assigned', 'Admin'], ['1338', 'admin', undefined], ['2200', 'owner', undefined]]);
+  });
+
+  it('--owned keeps owner rows only; --managed keeps team, assigned, referred and admin', async () => {
+    const owned = await stores(['--owned', '--json'], NEW_SERVER);
+    expect((JSON.parse(owned.stdout) as { stores: Array<{ p_id: string }> }).stores.map((store) => store.p_id)).toEqual(['1095', '2200']);
+    const managed = await stores(['--managed', '--json'], NEW_SERVER);
+    expect((JSON.parse(managed.stdout) as { stores: Array<{ p_id: string }> }).stores.map((store) => store.p_id)).toEqual(['1200', '1300', '1338']);
+    expect((await stores(['--managed'], NEW_SERVER)).stdout).not.toContain('Mama Put');
+  });
+
+  it('says so when a filter leaves nothing', async () => {
+    const onlyOwned = { data: [NEW_SERVER.data[0]], meta: { page: 1, has_more: false } };
+    expect((await stores(['--managed'], onlyOwned)).stdout).toContain('No managed stores');
+    const onlyManaged = { data: [NEW_SERVER.data[2]], meta: { page: 1, has_more: false } };
+    expect((await stores(['--owned'], onlyManaged)).stdout).toContain('You own no stores');
+  });
+
+  it('both flags together is an error naming both', async () => {
+    const out = await stores(['--owned', '--managed'], NEW_SERVER);
+    expect(out.exit).not.toBe(0);
+    expect(out.stderr).toContain('--owned');
+    expect(out.stderr).toContain('--managed');
+    expect(state.seen.filter((call) => call.tool === 'list_my_businesses')).toHaveLength(0);
+  });
+
+  it('an old server (no access): the list is unchanged and has no Access column', async () => {
+    const out = await stores([], OLD_SERVER);
+    expect(out.exit).toBe(0);
+    expect(out.stdout.trimEnd().split('\n')).toEqual(['  1095  Mama Put  [live]', '  2200  Demo  [dev]']);
+    const json = JSON.parse((await stores(['--json'], OLD_SERVER)).stdout) as { stores: Array<Record<string, unknown>> };
+    expect(json.stores.every((store) => !('access' in store) && !('role' in store))).toBe(true);
+  });
+
+  it.each(['--owned', '--managed'])('an old server: %s explains it needs a newer server', async (flag) => {
+    const out = await stores([flag], OLD_SERVER);
+    expect(out.exit).toBe(1);
+    expect(out.stderr).toContain(`${flag} needs a newer Queek server`);
   });
 });
 
