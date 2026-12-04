@@ -77,6 +77,8 @@ export interface DeviceCode {
   device_code: string;
   user_code: string;
   verification_uri: string;
+  /** RFC 8628 §3.3.1: the verification page with the user code filled in. Older servers do not send it. */
+  verification_uri_complete?: string;
   expires_in: number;
   interval: number;
 }
@@ -354,6 +356,17 @@ const OAUTH_PREFIX = '/oauth';
  */
 export const DASHBOARD_URL = 'https://dashboard.usequeek.com';
 
+/** The value when it is an absolute http(s) URL (safe to hand to the OS opener), else null. */
+function httpUrl(value: unknown): string | null {
+  if (typeof value !== 'string' || value === '') return null;
+  try {
+    const { protocol } = new URL(value);
+    return protocol === 'https:' || protocol === 'http:' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 function messageOf(body: unknown, status: number): string {
   if (body !== null && typeof body === 'object') {
     const record = body as Record<string, unknown>;
@@ -473,10 +486,12 @@ export class DeveloperApi {
     if (typeof record.device_code !== 'string' || typeof record.user_code !== 'string' || typeof record.verification_uri !== 'string') {
       throw new ApiError('The device endpoint returned an unexpected shape.', status, body);
     }
+    const complete = httpUrl(record.verification_uri_complete);
     return {
       device_code: record.device_code,
       user_code: record.user_code,
       verification_uri: record.verification_uri,
+      ...(complete !== null ? { verification_uri_complete: complete } : {}),
       expires_in: typeof record.expires_in === 'number' ? record.expires_in : 600,
       interval: typeof record.interval === 'number' ? record.interval : 5,
     };

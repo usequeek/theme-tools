@@ -12,7 +12,7 @@ export default class AuthLogin extends BaseCommand {
   static override examples = ['<%= config.bin %> <%= command.id %>', '<%= config.bin %> <%= command.id %> --device'];
 
   static override flags = {
-    device: Flags.boolean({ summary: 'Use the headless device-code flow instead of opening a browser.', default: false }),
+    device: Flags.boolean({ summary: 'Sign in with a device code instead of the browser redirect (the approval link still opens here when a browser can).', default: false }),
   };
 
   async run(): Promise<{ stored: string }> {

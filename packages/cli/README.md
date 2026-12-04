@@ -303,7 +303,8 @@ Secrets never live in the toml — deploy writes the registration secret to
 `.queek/.env.local` (gitignored). Apps are addressed by `p_id|slug`, never UUID.
 
 Auth: commands sign in automatically when there is no valid session (browser
-OAuth; device code with `--no-browser` or when headless). The 60-minute access
+OAuth; device code with `--no-browser` or when headless — it prints the approval
+link with the code filled in, and opens it when a browser can open here). The 60-minute access
 token refreshes transparently. In CI, `QUEEK_APP_AUTOMATION_TOKEN` (a per-app
 App Automation Token from the Developer page) authenticates `deploy`, `release`,
 `submit`, `versions list` and `config link` with no login — a 401/403 means the

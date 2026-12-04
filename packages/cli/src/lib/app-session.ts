@@ -44,13 +44,19 @@ function commandOnPath(name: string): boolean {
 /**
  * Open a URL in the person's browser (the OAuth approve step). Platform
  * opener via stdlib only — no extra dependency, no headless guessing.
- * (lib/browser.ts is unrelated: it launches Playwright for screenshots.)
+ * `onError` reports an opener that failed to start; without it a failure
+ * stays loud. (lib/browser.ts is unrelated: it launches Playwright for
+ * screenshots.)
  */
-export function openUrl(url: string): void {
+export function openUrl(url: string, onError?: (error: Error) => void): void {
   const opener = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
   const child = spawn(opener, [url], { detached: true, stdio: 'ignore' });
+  if (onError) child.once('error', onError);
   child.unref();
 }
+
+/** Opens the device approval link; null prints it only. */
+export type LinkOpener = ((url: string, onError: (error: Error) => void) => void) | null;
 
 export interface FlowIO {
   log: (line: string) => void;
@@ -161,11 +167,28 @@ const realClock: DeviceClock = {
  * Headless device fallback: the dashboard approves the shown user code; the
  * poll returns the token pair once, single-use. RFC 8628 §3.5:
  * `slow_down`/429 grows the interval by 5s (capped) and the poll keeps
- * waiting until expiry — neither ever throws.
+ * waiting until expiry — neither ever throws. The prefilled link
+ * (`verification_uri_complete`, RFC 8628 §3.3.1) prints first and opens in
+ * the browser when one can open here (a TTY, not CI); the code stays printed
+ * for a server that sends no such link or a page that does not fill it in.
  */
-export async function deviceLogin(api: DeveloperApi, io: FlowIO, clock: DeviceClock = realClock): Promise<'keychain' | 'file'> {
+export async function deviceLogin(
+  api: DeveloperApi,
+  io: FlowIO,
+  clock: DeviceClock = realClock,
+  open: LinkOpener = canOpenBrowser() ? openUrl : null,
+): Promise<'keychain' | 'file'> {
   const issued = await api.deviceCode();
-  io.log(`Open ${issued.verification_uri} and enter code:\n\n  ${issued.user_code}\n`);
+  const link = issued.verification_uri_complete;
+  if (link === undefined) {
+    io.log(`Open ${issued.verification_uri} and enter code:\n\n  ${issued.user_code}\n`);
+  } else {
+    io.log(`Approve this sign-in here (the code is filled in):\n\n  ${link}\n\nCode: ${issued.user_code} (enter it at ${issued.verification_uri} if the page asks)\n`);
+    if (open) {
+      io.log('Opening it in your browser…');
+      open(link, (error: Error) => io.debug(`could not open the browser (${error.message}); use the link above.`));
+    }
+  }
   const deadline = clock.now() + issued.expires_in * 1000;
   let step = Math.max(1, issued.interval) * 1000;
   for (;;) {
@@ -326,7 +349,9 @@ async function signIn(api: DeveloperApi, base: string, options: SessionOptions):
       'Not logged in and this shell is not interactive — set QUEEK_APP_AUTOMATION_TOKEN (CI) or run `queek auth login` (it uses a device code here).',
     );
   }
-  if (options.noBrowser || !canOpenBrowser()) {
+  if (options.noBrowser) {
+    await deviceLogin(api, options, realClock, null);
+  } else if (!canOpenBrowser()) {
     await deviceLogin(api, options);
   } else {
     try {

@@ -163,6 +163,25 @@ describe('DeveloperApi vs the S1 build (mocked HTTP)', () => {
     const code = await issued.deviceCode();
     expect(code.user_code).toBe('ABCD-1234');
     expect(code.verification_uri).toBe('https://dash/activate');
+    // An older server sends no verification_uri_complete: still a valid pair.
+    expect(code.verification_uri_complete).toBeUndefined();
+
+    const issue = async (complete: unknown): Promise<string | undefined> =>
+      (
+        await new DeveloperApi('https://api.test', {
+          fetchImpl: mockFetch({
+            'POST /oauth/device/code': [
+              200,
+              { device_code: 'd', user_code: 'ABCD-1234', verification_uri: 'https://dash/activate', verification_uri_complete: complete, expires_in: 600, interval: 5 },
+            ],
+          }).fetchImpl,
+        }).deviceCode()
+      ).verification_uri_complete;
+    expect(await issue('https://dash/activate?code=ABCD-1234')).toBe('https://dash/activate?code=ABCD-1234');
+    // Anything but an absolute http(s) URL is dropped, never handed to the OS opener.
+    expect(await issue('-a Calculator')).toBeUndefined();
+    expect(await issue('file:///etc/passwd')).toBeUndefined();
+    expect(await issue(42)).toBeUndefined();
 
     const pending = new DeveloperApi('https://api.test', {
       fetchImpl: mockFetch({ 'GET /oauth/device/status?code=d': [202, { status: 'pending', expires_in: 590 }] }).fetchImpl,
