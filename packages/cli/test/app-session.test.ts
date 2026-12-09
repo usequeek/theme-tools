@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DeveloperApi, type FetchImpl } from '../src/lib/app-api.js';
-import { deviceLogin, type DeviceClock } from '../src/lib/app-session.js';
+import { browserLogin, deviceLogin, type DeviceClock } from '../src/lib/app-session.js';
 
 const originals = { ...process.env };
 
@@ -136,5 +136,71 @@ describe('deviceLogin prefilled link (RFC 8628 verification_uri_complete)', () =
     expect(await deviceLogin(api, recorded, fakeClock().clock, (url) => opened.push(url))).toBe('file');
     expect(lines[0]).toBe('Open https://dash/activate and enter code:\n\n  ABCD-1234\n');
     expect(opened).toEqual([]);
+  });
+});
+
+describe('browserLogin opens only the dashboard', () => {
+  const CONNECT = 'https://dashboard.usequeek.com/connect?req=4b2c7d1e-0000-4000-8000-000000000001';
+
+  function loginApi(authorize: [number, unknown]): { api: DeveloperApi; sent: Record<string, Record<string, string>> } {
+    const sent: Record<string, Record<string, string>> = {};
+    const fetchImpl: FetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      const path = `${init?.method ?? 'GET'} ${url.replace('https://api.test', '')}`;
+      if (path === 'POST /oauth/authorize') {
+        sent.authorize = JSON.parse(String(init?.body));
+        return { ok: authorize[0] < 300, status: authorize[0], json: async () => authorize[1] } as Response;
+      }
+      if (path === 'POST /oauth/token') {
+        sent.token = Object.fromEntries(new URLSearchParams(String(init?.body)));
+        return { ok: true, status: 200, json: async () => PAIR } as Response;
+      }
+      return { ok: false, status: 500, json: async () => ({ message: `no mock for ${path}` }) } as Response;
+    });
+    return { api: new DeveloperApi('https://api.test', { fetchImpl }), sent };
+  }
+
+  it('POSTs the authorize request, opens the dashboard address it answers, and exchanges the code', async () => {
+    isolatedHome();
+    const { api, sent } = loginApi([200, { authorization_url: CONNECT, expires_in: 600 }]);
+    const opened: string[] = [];
+    const open = (url: string): void => {
+      opened.push(url);
+      // The dashboard approval sends the browser back to the loopback redirect.
+      const back = new URL(sent.authorize.redirect_uri);
+      back.searchParams.set('code', 'the-code');
+      back.searchParams.set('state', sent.authorize.state);
+      void fetch(back);
+    };
+
+    expect(await browserLogin(api, io, open)).toBe('file');
+    expect(opened).toEqual([CONNECT]);
+    expect(sent.authorize).toMatchObject({ client_id: 'cli', response_type: 'code', code_challenge_method: 'S256' });
+    expect(sent.authorize.redirect_uri).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/);
+    expect(sent.authorize.code_challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(sent.token).toMatchObject({ grant_type: 'authorization_code', code: 'the-code', redirect_uri: sent.authorize.redirect_uri });
+  });
+
+  it('opens nothing when the API refuses the request, and says why', async () => {
+    isolatedHome();
+    const { api } = loginApi([400, { error: 'invalid_request', error_description: 'Only the S256 PKCE method is supported.' }]);
+    const open = vi.fn();
+    await expect(browserLogin(api, io, open)).rejects.toThrow('Only the S256 PKCE method is supported.');
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('ends the wait when the browser cannot be opened, and frees the loopback port', async () => {
+    isolatedHome();
+    const { api, sent } = loginApi([200, { authorization_url: CONNECT, expires_in: 600 }]);
+    const open = (_url: string, onError: (error: Error) => void): void => onError(new Error('spawn xdg-open ENOENT'));
+    await expect(browserLogin(api, io, open)).rejects.toThrow('spawn xdg-open ENOENT');
+    await expect(fetch(sent.authorize.redirect_uri)).rejects.toThrow();
+  });
+
+  it('refuses an answer without an http(s) address instead of opening it', async () => {
+    isolatedHome();
+    const { api } = loginApi([200, { authorization_url: 'file:///etc/passwd' }]);
+    const open = vi.fn();
+    await expect(browserLogin(api, io, open)).rejects.toThrow('no sign-in page address');
+    expect(open).not.toHaveBeenCalled();
   });
 });

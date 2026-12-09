@@ -360,8 +360,9 @@ export const DASHBOARD_URL = 'https://dashboard.usequeek.com';
 function httpUrl(value: unknown): string | null {
   if (typeof value !== 'string' || value === '') return null;
   try {
-    const { protocol } = new URL(value);
-    return protocol === 'https:' || protocol === 'http:' ? value : null;
+    const parsed = new URL(value);
+    // The parsed form: what is printed and opened is exactly what was checked.
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : null;
   } catch {
     return null;
   }
@@ -473,6 +474,24 @@ export class DeveloperApi {
   }
 
   // ── OAuth (web router, unauthenticated except by code/verifier) ──
+
+  /**
+   * Create the browser sign-in request server to server: the authorize
+   * parameters go in a POST body and the API answers the dashboard consent
+   * page address (`connect?req=`), so the browser opens only the dashboard,
+   * never an API address carrying the OAuth parameters.
+   */
+  async authorizationUrl(params: Record<string, string>): Promise<string> {
+    const { status, body } = await this.raw(`${this.base}${OAUTH_PREFIX}/authorize`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify(params),
+    });
+    if (status < 200 || status >= 300) throw new ApiError(messageOf(body, status), status, body);
+    const url = httpUrl((body as { authorization_url?: unknown } | null)?.authorization_url);
+    if (url === null) throw new ApiError('The authorize endpoint returned no sign-in page address.', status, body);
+    return url;
+  }
 
   /** Issue a headless device pair. */
   async deviceCode(): Promise<DeviceCode> {

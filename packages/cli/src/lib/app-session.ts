@@ -49,8 +49,14 @@ function commandOnPath(name: string): boolean {
  * screenshots.)
  */
 export function openUrl(url: string, onError?: (error: Error) => void): void {
-  const opener = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
-  const child = spawn(opener, [url], { detached: true, stdio: 'ignore' });
+  // Windows: `start` is a cmd builtin (no start.exe to spawn), and routing a
+  // URL through cmd would let `&`/`|` in it run commands; the URL protocol
+  // handler takes it as one plain argument.
+  const [opener, args] =
+    process.platform === 'darwin' ? ['open', [url]]
+    : process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', url]]
+    : ['xdg-open', [url]];
+  const child = spawn(opener, args, { detached: true, stdio: 'ignore' });
   if (onError) child.once('error', onError);
   child.unref();
 }
@@ -114,7 +120,11 @@ function waitForCode(server: Server, redirectUri: string, state: string, timeout
  * Browser login through `oauth/authorize` with a loopback redirect (RFC
  * 8252). Returns the saved session's storage for the receipt.
  */
-export async function browserLogin(api: DeveloperApi, base: string, io: FlowIO): Promise<'keychain' | 'file'> {
+export async function browserLogin(
+  api: DeveloperApi,
+  io: FlowIO,
+  open: (url: string, onError: (error: Error) => void) => void = openUrl,
+): Promise<'keychain' | 'file'> {
   const verifier = base64url(randomBytes(32));
   const challenge = base64url(createHash('sha256').update(verifier).digest());
   const state = base64url(randomBytes(16));
@@ -132,20 +142,28 @@ export async function browserLogin(api: DeveloperApi, base: string, io: FlowIO):
   }
   const port = (address as { port: number }).port;
   const redirectUri = `http://127.0.0.1:${port}/callback`;
-  // The authorize request: client_id, redirect_uri, response_type=code,
-  // S256 challenge, scope, state.
-  const authorize = new URL(`${base}/oauth/authorize`);
-  authorize.searchParams.set('client_id', 'cli');
-  authorize.searchParams.set('redirect_uri', redirectUri);
-  authorize.searchParams.set('response_type', 'code');
-  authorize.searchParams.set('scope', LOGIN_SCOPE);
-  authorize.searchParams.set('code_challenge', challenge);
-  authorize.searchParams.set('code_challenge_method', 'S256');
-  authorize.searchParams.set('state', state);
-
-  io.log('Opening the browser to approve this login…');
-  openUrl(authorize.toString());
-  const code = await waitForCode(server, redirectUri, state, 5 * 60_000);
+  let code: string;
+  try {
+    // The authorize request (client_id, redirect_uri, response_type=code, S256
+    // challenge, scope, state) goes to the API server to server; the browser
+    // opens only the dashboard page it answers.
+    const approveUrl = await api.authorizationUrl({
+      client_id: 'cli',
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: LOGIN_SCOPE,
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      state,
+    });
+    const waiting = waitForCode(server, redirectUri, state, 5 * 60_000);
+    io.log(`Opening the browser to approve this login:\n\n  ${approveUrl}\n`);
+    // An opener that cannot start ends the wait, so the caller falls back to the device code.
+    open(approveUrl, (error: Error) => server.emit('error', error));
+    code = await waiting;
+  } finally {
+    server.close();
+  }
   const pair = await api.oauthToken({ code, code_verifier: verifier, redirect_uri: redirectUri });
   const stored = await writeSession(sessionFromPair(pair));
   io.log(`Logged in (session stored in ${stored === 'keychain' ? 'the OS keychain' : 'a 0600 session file'}).`);
@@ -245,14 +263,14 @@ export async function resolveSession(options: SessionOptions): Promise<{ api: De
   }
 
   const api = new DeveloperApi(base);
-  return { api: withSession(api, await currentSession(api, base, options)), kind: 'user' };
+  return { api: withSession(api, await currentSession(api, options)), kind: 'user' };
 }
 
 /**
  * The person's session: the stored one when fresh, refreshed when stale
  * (one attempt), otherwise a new sign-in.
  */
-async function currentSession(api: DeveloperApi, base: string, options: SessionOptions): Promise<CliSession> {
+async function currentSession(api: DeveloperApi, options: SessionOptions): Promise<CliSession> {
   const found = await readSession();
   if (found && !sessionExpired(found.session)) {
     options.debug(`auth: session (${found.source})`);
@@ -265,7 +283,7 @@ async function currentSession(api: DeveloperApi, base: string, options: SessionO
       options.debug(`auth: refresh refused (${(error as Error).message}); signing in.`);
     }
   }
-  return signIn(api, base, options);
+  return signIn(api, options);
 }
 
 /**
@@ -275,7 +293,7 @@ async function currentSession(api: DeveloperApi, base: string, options: SessionO
  */
 export async function resolveTokens(options: SessionOptions): Promise<TokenSource> {
   const api = new DeveloperApi(apiBase());
-  return sessionTokens(api, await currentSession(api, apiBase(), options));
+  return sessionTokens(api, await currentSession(api, options));
 }
 
 /**
@@ -342,7 +360,7 @@ function withSession(api: DeveloperApi, initial: CliSession): DeveloperApi {
   });
 }
 
-async function signIn(api: DeveloperApi, base: string, options: SessionOptions): Promise<CliSession> {
+async function signIn(api: DeveloperApi, options: SessionOptions): Promise<CliSession> {
   const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
   if (!interactive) {
     throw new LoginNeededError(
@@ -355,7 +373,7 @@ async function signIn(api: DeveloperApi, base: string, options: SessionOptions):
     await deviceLogin(api, options);
   } else {
     try {
-      await browserLogin(api, base, options);
+      await browserLogin(api, options);
     } catch (error) {
       // A browser that cannot open is not a failed login — fall through to
       // the headless flow rather than stranding SSH users.

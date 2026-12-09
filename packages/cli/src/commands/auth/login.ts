@@ -34,7 +34,7 @@ export default class AuthLogin extends BaseCommand {
     }
 
     try {
-      return { stored: await browserLogin(api, base, io) };
+      return { stored: await browserLogin(api, io) };
     } catch (error) {
       this.logToStderr(`Browser login did not complete (${(error as Error).message}); falling back to --device.`);
       return { stored: await deviceLogin(api, io) };
