@@ -3,7 +3,7 @@
   "version": "0.21.0",
   "description": "The Queek CLI: your stores and Queek tools from the terminal (queek stores, queek call …), themes (queek theme …) and installable apps (queek app …, queek auth login).",
   "license": "MIT",
-  "author": "Queekx Technology LTD",
+  "author": "Queekx Technologies LTD",
   "type": "module",
   "bin": {
     "queek": "./bin/run.js"
