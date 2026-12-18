@@ -81,6 +81,7 @@ describe('rule scope', () => {
       'liquid/no-raw-text-in-foreign', 'liquid/reserved-attribute', 'liquid/island-known', 'liquid/island-placement', 'liquid/max-file-size',
       'liquid/nesting-depth', 'liquid/complexity', 'liquid/remote-asset', 'liquid/img-width-and-height', 'liquid/img-srcset', 'liquid/full-bleed-image-intent', 'liquid/style-vars',
       'liquid/no-framework-section', 'liquid/reserved-page-templates', 'liquid/page-kind-templates', 'liquid/js-boundary', 'liquid/cart-change-loop',
+      'liquid/hardcoded-colour',
     ].sort());
     expect(scopes(liquid).theme.sort()).toEqual([
       'liquid/schema-valid', 'liquid/file-name', 'liquid/alternate-template-name', 'liquid/missing-snippet', 'liquid/missing-asset',
@@ -157,23 +158,26 @@ const section = (edits: Edits): string | undefined => {
   return name && `sections/${name}`;
 };
 
+/** The file-scope rules that read one Liquid file: an edit to one Liquid file makes at most this many runs. */
+const LIQUID_RUNS = UPLOAD_RULES.filter((rule) => scopeOf(rule) === 'file' && rule.file?.accepts('sections/x.liquid')).length;
+
 const MUTATIONS: Mutation[] = [
-  { name: 'a section gains an img with no size and an inline script', maxRuns: 20, apply(edits) {
+  { name: 'a section gains an img with no size and an inline script', maxRuns: LIQUID_RUNS, apply(edits) {
     const path = section(edits);
     if (!path) return false;
     edits.edit(path, (text) => `${text}\n<img src="a.png"><script>alert(1)</script>\n`);
   } },
-  { name: 'a section stops parsing', maxRuns: 20, apply(edits) {
+  { name: 'a section stops parsing', maxRuns: LIQUID_RUNS, apply(edits) {
     const path = section(edits);
     if (!path) return false;
     edits.edit(path, (text) => `${text}\n{% if never %}\n`);
   } },
-  { name: 'a section renders a snippet that does not exist', maxRuns: 20, apply(edits) {
+  { name: 'a section renders a snippet that does not exist', maxRuns: LIQUID_RUNS, apply(edits) {
     const path = section(edits);
     if (!path) return false;
     edits.edit(path, (text) => `${text}\n{% render 'zz-missing' %}\n`);
   } },
-  { name: 'a section names an asset that does not exist', maxRuns: 20, apply(edits) {
+  { name: 'a section names an asset that does not exist', maxRuns: LIQUID_RUNS, apply(edits) {
     const path = section(edits);
     if (!path) return false;
     edits.edit(path, (text) => `${text}\n<link rel="stylesheet" href="{{ 'zz-missing.css' | asset_url }}">\n`);
@@ -183,10 +187,10 @@ const MUTATIONS: Mutation[] = [
     if (!name) return false;
     edits.remove(`snippets/${name}`);
   } },
-  { name: 'a snippet appears', maxRuns: 20, apply(edits) {
+  { name: 'a snippet appears', maxRuns: LIQUID_RUNS, apply(edits) {
     edits.write('snippets/zz-new.liquid', '<p>{{ product.title }}</p>\n');
   } },
-  { name: 'a blank line shifts every line of a section', maxRuns: 20, apply(edits) {
+  { name: 'a blank line shifts every line of a section', maxRuns: LIQUID_RUNS, apply(edits) {
     const path = section(edits);
     if (!path) return false;
     edits.edit(path, (text) => `\n${text}`);
@@ -201,10 +205,21 @@ const MUTATIONS: Mutation[] = [
     if (name) edits.edit(`assets/${name}`, (text) => `${text}\nconst c = document.cookie;\n`);
     else edits.write('assets/zz.js', 'const c = document.cookie;\n');
   } },
-  { name: 'a stylesheet gains a rule outside the theme scope', maxRuns: 0, apply(edits) {
+  // One run: `liquid/hardcoded-colour` reads the edited stylesheet; every other file-scope rule reads Liquid or scripts.
+  { name: 'a stylesheet gains a rule outside the theme scope', maxRuns: 1, apply(edits) {
     const name = firstOf(edits.dir, 'assets', '.css');
     if (name) edits.edit(`assets/${name}`, (text) => `${text}\nbody { margin-left: 0; }\n`);
     else edits.write('assets/zz.css', 'body { margin-left: 0; }\n');
+  } },
+  { name: 'a stylesheet gains a hard-coded colour', maxRuns: 1, apply(edits) {
+    const name = firstOf(edits.dir, 'assets', '.css');
+    if (name) edits.edit(`assets/${name}`, (text) => `${text}\n.theme-x .zz { color: #C99068; }\n`);
+    else edits.write('assets/zz.css', '.theme-x .zz { color: #C99068; }\n');
+  } },
+  { name: 'a section gains a hard-coded colour in a style attribute', maxRuns: LIQUID_RUNS, apply(edits) {
+    const path = section(edits);
+    if (!path) return false;
+    edits.edit(path, (text) => `${text}\n<p style="color: #C99068">x</p>\n`);
   } },
   { name: 'the theme slug changes', apply(edits) {
     edits.edit('config/settings_schema.json', (text) => text.replace(/("theme_slug"\s*:\s*")[^"]*(")/, '$1renamed-theme$2'));
@@ -212,10 +227,10 @@ const MUTATIONS: Mutation[] = [
   { name: 'the settings schema stops parsing', apply(edits) {
     edits.edit('config/settings_schema.json', (text) => `${text}\n}}`);
   } },
-  { name: 'a reserved page template appears', maxRuns: 20, apply(edits) {
+  { name: 'a reserved page template appears', maxRuns: LIQUID_RUNS, apply(edits) {
     edits.write('templates/page.returns.liquid', '<p>x</p>\n');
   } },
-  { name: 'a section is renamed to a name no page uses', maxRuns: 40, apply(edits) {
+  { name: 'a section is renamed to a name no page uses', maxRuns: 2 * LIQUID_RUNS, apply(edits) {
     const path = section(edits);
     if (!path) return false;
     const text = edits.read(path);
@@ -272,7 +287,7 @@ async function parity(source: string, which: (index: number) => boolean): Promis
     const cold = await checkUploadedTheme(dir);
     const incremental = await checkUploadedFiles(dir, edits.changed(), stored);
     expect(key(incremental.findings), 'a stored memo: incremental == cold').toEqual(key(cold.findings));
-    expect(incremental.fileRuns.made).toBeLessThanOrEqual(20);
+    expect(incremental.fileRuns.made).toBeLessThanOrEqual(LIQUID_RUNS);
     edits.revert();
   }
 }

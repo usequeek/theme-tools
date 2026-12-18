@@ -58,6 +58,21 @@ describe('packageLiquidTheme', () => {
     expect(urls.filter((url) => url.endsWith('.woff2')).map((url) => shipped.get(url))).toEqual(['fonts/mini-latin.woff2', 'fonts/mini-latin.woff2']);
   });
 
+  it('keeps a /*! hardcoded-colour marker on the minified sheet, right before the rule it marks', async () => {
+    const source = { 'styles/home.css': '/* gone */\n/*! hardcoded-colour: intentional - photo backdrop */\n.mini-home {\n  background: #14110F;\n}\n.mini-other { color: #9B6D4A; }\n' };
+    const css = readFileSync(join((await pack(miniTheme(source))).dir, 'assets', 'theme.css'), 'utf8');
+    expect(css).not.toContain('gone');
+    expect(css).toContain('/*! hardcoded-colour: intentional - photo backdrop */.mini-home{background:#14110f}');
+  });
+
+  it('keeps every marker when two give the same reason (the minifier keeps one copy of identical legal comments)', async () => {
+    const marker = '/*! hardcoded-colour: intentional - photo backdrop */';
+    const source = { 'styles/home.css': `${marker}\n.mini-home { background: #14110F; }\n.mini-x { color: red; }\n${marker}\n.mini-other { background: #1A1714; }\n` };
+    const css = readFileSync(join((await pack(miniTheme(source))).dir, 'assets', 'theme.css'), 'utf8');
+    expect(css).toContain(`${marker}.mini-home{`);
+    expect(css).toContain('/*! hardcoded-colour: intentional - photo backdrop (2) */.mini-other{');
+  });
+
   it('bundles theme.js to one module with its imports inlined', async () => {
     const packaged = await pack(LIQUID_FIXTURE);
     const js = readFileSync(join(packaged.dir, 'assets', 'theme.js'), 'utf8');

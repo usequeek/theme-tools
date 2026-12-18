@@ -106,6 +106,7 @@ Liquid files are read with an MIT-licensed Liquid and HTML parser, in strict mod
 | `liquid/full-bleed-image-intent` | warning | file | an `image_tag` whose `sizes` is 1200 px or wider on a 1440 px desktop uses `intent: 'section'` |
 | `liquid/asset-size` | warning | theme | scripts under 10 KB gzip each, CSS under 100 KB gzip in total |
 | `liquid/logical-properties` | warning | theme | CSS uses logical properties so right-to-left languages mirror |
+| `liquid/hardcoded-colour` | warning | file | a colour in the theme's CSS or markup reads a token (`var(--brand-…, #fallback)`), or is marked as kept on purpose |
 
 **Scope.** Every rule declares what its findings are a function of. A `file` rule reads one file: its findings for a file are a function of that file's bytes, its path and the check's inputs (the theme's slug, how a file is named in a finding), so they are the same until that file changes. A `theme` rule reads the whole tree (a name that must exist, a render graph, a total) and runs again on every check. A rule that does not say is run as `theme`; a test fails one that is not declared. The incremental check below relies on this.
 
@@ -252,6 +253,29 @@ A warning when a script is over 10 KB gzip, or the theme's CSS is over 100 KB gz
 ### `liquid/logical-properties`
 
 A warning, once per CSS file, for physical `left`/`right` declarations (`margin-left`, `padding-right`, `text-align: left`, `float: right`, `left`, `right`…). Use `margin-inline-start`, `padding-inline-end`, `inset-inline-start` and `text-align: start` where the layout should mirror in right-to-left languages.
+
+
+### `liquid/hardcoded-colour`
+
+A warning for each colour a theme writes out that the merchant's colours cannot reach: a hex, `rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `color()` or named colour in a colour-bearing declaration (`color`, `background`, `border`, `outline`, `box-shadow`, `fill`, `stroke`…), in a custom property's definition (`--x: #hex`), in a `<style>` or `{% style %}` block, in a `style=""` attribute or in an SVG `fill`, `stroke` or `stop-color` attribute. A see-through colour is a colour too, a light one (lightness over 85%) used as a `background` included. It reads every stylesheet the theme ships and every Liquid file outside `{% schema %}`.
+
+Not reported:
+
+- the fallback of a token, `var(--brand-danger, #D43F1F)` (on a Queek page every `--brand-*` token is set, so the fallback is never drawn);
+- a partner of a token in `color-mix()`, `color-mix(in oklab, var(--brand-accent) 30%, #C99068)`;
+- `#fff`, `#000`, `white`, `black`, `transparent`, `currentColor`, and pure white or black at any alpha;
+- a dark see-through scrim (lightness 25% or under) in `background`, `box-shadow`, `text-shadow`, `filter`, `backdrop-filter`, `mask`, or a custom property named for a shadow, scrim, overlay, backdrop or shade;
+- a colour inside a `url(data:…)` image (listed apart by `hardcodedColourSites`, never a warning);
+- `{% schema %}` defaults.
+
+Read the colour from the token that plays its role (the twelve colour settings reach a page as `--brand-bg`, `--brand-surface`, `--brand-surface-muted`, `--brand-text`, `--brand-text-muted`, `--brand-primary`, `--brand-accent`, `--brand-on-accent`, `--brand-border`, `--brand-success`, `--brand-warning`, `--brand-danger`), keeping today's colour as the fallback. A colour no token fits (a hairline, a backdrop behind photographs) stays, marked with its reason right before its rule:
+
+```css
+/*! hardcoded-colour: intentional - the hairline between two bands has no colour setting */
+.theme-roast .rs-band { border-color: #9B6D4A; }
+```
+
+Write the marker as a legal comment (`/*!`) before the rule: a packaged theme's `assets/theme.css` is minified into one line, and the minifier keeps a `/*!` comment there, before its rule, and drops every other comment and any comment inside a rule (it also keeps one copy of identical legal comments, so `queek theme package` numbers a repeated reason, ` (2)`, before minifying). A marker before a rule covers every declaration of that rule and nothing else, in the source and in the packaged sheet alike, so give the colours you keep a rule of their own when the rest should still be checked. A marker inside a rule (`/*` or `/*!`) covers that rule's declarations on its line and the line after, but only in an unminified sheet. In markup, an HTML or Liquid comment holding the marker covers a `style=""` or SVG colour attribute on its line or the line after. A marker with no reason marks nothing and is itself a warning. `hardcodedColourSites(context)` lists every site, the marked ones with their reasons.
 
 ## Uploaded themes
 

@@ -65,7 +65,7 @@ export async function checkUploadedFiles(themeDir: string, _changed: readonly st
   const usesFiles = rules.some((rule) => scopeOf(rule) === 'file');
   // The files as this run reads them: the theme rules read the same snapshot, and so do the file rules below.
   const theme = usesFiles ? liquidTheme(context) : null;
-  const tree = theme ? [...theme.files, ...theme.scripts].map(({ path, source }) => ({ path, source, sha: sha256(source) })) : [];
+  const tree = theme ? [...theme.files, ...theme.css, ...theme.scripts].map(({ path, source }) => ({ path, source, sha: sha256(source) })) : [];
 
   const fileRuns = { made: 0, reused: 0 };
   const runner = (rule: Rule, ctx: ThemeContext): Finding[] | Promise<Finding[]> => {
