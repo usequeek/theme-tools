@@ -154,8 +154,8 @@ describe('warningRuleIds and renderInitConfig', () => {
   it('lists the rules that can warn, not the reject-only ones', () => {
     expect(warningRuleIds()).toEqual([
       'theme/demo-completeness',
+      'theme/template-screenshot',
       'theme/template-business',
-      'theme/template-pages',
       'theme/template-screenshot',
       'theme/locale-key-naming',
       'theme/locale-file-parity',
