@@ -137,6 +137,10 @@ describe('liquid/island-known', () => {
   it('passes known islands with the arguments they read', async () => {
     expect(await check({ 'snippets/card.liquid': "{% island 'language-switcher', variant: 'menu', class_name: 'x' %}{% island 'post-categories', item_class: 'x' %}" }, rule)).toEqual([]);
   });
+  it('knows the three offer islands (negotiable-tag, make-offer, enquire) and needs their product', async () => {
+    expect(await check({ 'snippets/card.liquid': "{% island 'negotiable-tag', product: product.p_id %}{% island 'make-offer', product: product.p_id %}{% island 'enquire', product: product.p_id %}" }, rule)).toEqual([]);
+    expect(found(await check({ 'snippets/card.liquid': "{% island 'make-offer' %}" }, rule))).toEqual(['the `make-offer` island needs `product:`; without it nothing is drawn']);
+  });
   it('flags an unknown island and suggests the nearest', async () => {
     const [finding] = await check({ 'snippets/card.liquid': "{% island 'powerd-by' %}" }, rule);
     expect(finding?.severity).toBe('reject');
