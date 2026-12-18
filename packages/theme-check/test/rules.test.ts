@@ -6,7 +6,7 @@ import { DESIGN_TOKEN_CHOICES } from '@usequeek/theme-kit/utils/brand';
 import * as contextModule from '../src/context.js';
 import { designTokensRule } from '../src/rules/analysis.js';
 import { BUSINESS_KEYS, businessRoot, isBusinessKey, vocabularyViewOf } from '../src/utils/business-vocabulary.js';
-import { codeQualityRule, demoStoresRule, fontsSelfHostedRule, frameworkImport, placeholderContentRule, sdkBoundaryRule, vendorFactsRule, templateBusinessRule, templateCopyRule, templateDescriptionRule, templateDesignsRule, templatePagesRule, templateVersionsRule, compositionVariantsRule } from '../src/rules/static.js';
+import { codeQualityRule, demoStoreRule, demoStoresRule, templateScreenshotRule, fontsSelfHostedRule, frameworkImport, placeholderContentRule, sdkBoundaryRule, vendorFactsRule, templateBusinessRule, templateCopyRule, templateDescriptionRule, templateDesignsRule, templatePagesRule, templateVersionsRule, compositionVariantsRule } from '../src/rules/static.js';
 import { copyViolations, manifestViolations } from '../src/utils/template-copy.js';
 import { checkTheme } from '../src/run.js';
 import type { DeclaredDemo, DemoStore, ThemeContext } from '../src/types.js';
@@ -692,6 +692,32 @@ describe('theme/template-designs', () => {
 
   it('exempts a retired theme', async () => {
     expect(await templateDesignsRule.run({ ...declaring(without(MAIN, 'template'), [FOOD_2]), retired: true })).toEqual([]);
+  });
+});
+
+describe('theme/demo-store, demo files are optional', () => {
+  it('says nothing about a theme with no demo file at all', async () => {
+    expect(await demoStoreRule.run(context({ demos: [] }))).toEqual([]);
+  });
+
+  it('still rejects a demo file that is present and not valid JSON', async () => {
+    const found = await demoStoreRule.run(context({ demos: [{ id: 'default', file: 'demo.json', data: null }] }));
+    expect(found.map((f) => [f.rule, f.severity])).toEqual([['theme/demo-store', 'reject']]);
+  });
+});
+
+describe('theme/demo-stores, files are optional', () => {
+  it('does not reject a declared design that has no demos/ file', async () => {
+    const found = await demoStoresRule.run(declaring(MAIN, [FOOD]));
+    expect(found.filter((f) => f.found.includes('there is no file'))).toEqual([]);
+  });
+});
+
+describe('theme/template-screenshot, the image is optional', () => {
+  it('reports a missing screenshot as a warning, never a rejection', async () => {
+    const found = await templateScreenshotRule.run(declaring(MAIN, [FOOD]));
+    expect(found.length).toBeGreaterThan(0);
+    expect(found.every((f) => f.severity === 'warn')).toBe(true);
   });
 });
 

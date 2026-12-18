@@ -310,8 +310,7 @@ export async function packageLiquidTheme(options: LiquidPackageOptions): Promise
   for (const dir of LIQUID_DIRS) for (const file of filesIn(themeDir, join(themeDir, dir), /\.liquid$/)) take(`${dir}/${file}`);
   take('config/settings_schema.json');
   for (const file of filesIn(themeDir, join(themeDir, 'locales'), /\.json$/)) take(`locales/${file}`);
-  for (const file of filesIn(themeDir, join(themeDir, 'demos'), /\.(?:json|jpg)$/)) take(`demos/${file}`);
-  for (const file of ['demo.json', 'theme.jpg', 'screenshots.json']) if (existsSync(join(themeDir, file))) take(file);
+  // demo.json, demos/, theme.jpg and screenshots.json are a dev-only convention (`queek dev`, `screenshot`): never uploaded.
 
   // Fonts and assets first: the sheet names them by sha256.
   const shipped = new Map<string, string>();

@@ -75,14 +75,6 @@ export const structureRule: Rule = {
   },
 };
 
-/** The stores a rule runs over, the primary first — plus a synthetic missing
- *  primary, so "there is no demo.json" is a finding and not a silent skip. */
-function storesOf(context: ThemeContext): DemoStore[] {
-  const stores = [...context.demos];
-  if (!stores.some((store) => store.id === PRIMARY_DEMO_ID)) stores.unshift({ id: PRIMARY_DEMO_ID, file: 'demo.json', data: null });
-  return stores;
-}
-
 /**
  * theme.config.ts as the design resolver reads it: its own
  * fields, with `demos` as the context declares them. Never null, so a config
@@ -107,22 +99,20 @@ function declarationOf(context: ThemeContext, id: string): DesignDeclaration {
 
 export const demoStoreRule: Rule = {
   id: 'theme/demo-store',
-  summary: 'Every demo store is a believable store that identifies itself as this theme',
+  summary: 'A demo store file, when present, is a believable store that identifies itself as this theme',
   kind: 'static',
   scope: 'theme',
   run(context) {
     const findings: Finding[] = [];
 
-    for (const store of storesOf(context)) {
+    for (const store of context.demos) {
       const at = `${context.env.root}${store.file}`;
       const demo = store.data;
       if (!demo) {
         findings.push(finding(context, 'theme/demo-store', 'reject', {
           where: at,
           found: 'missing or not valid JSON',
-          fix: store.id === PRIMARY_DEMO_ID
-            ? 'demo.json is both the vendor-facing preview and what the backend builder composes real stores from. It cannot be skipped.'
-            : 'An alternative store is previewed and published like the primary — it has to parse.',
+          fix: 'A demo file is an optional dev-only preview fixture; when one is present it has to parse (or delete it).',
           docs: `${context.env.docs}#demojson`,
         }));
         continue;
@@ -177,7 +167,7 @@ export const demoStoreRule: Rule = {
  */
 export const demoStoresRule: Rule = {
   id: 'theme/demo-stores',
-  summary: 'demos/ and the `demos` declaration in theme.config.ts agree',
+  summary: 'Every demos/ file present is declared in theme.config.ts (the files are optional)',
   kind: 'static',
   scope: 'theme',
   run(context) {
@@ -202,9 +192,6 @@ export const demoStoresRule: Rule = {
       if (!DEMO_ID_FORMAT.test(id)) {
         add(at, `demos[] id "${id}" is not a slug`, 'Use lowercase letters, digits and single hyphens — the id becomes a URL segment (`/<slug>~<id>`) and a filename.');
         continue;
-      }
-      if (!secondaries.some((store) => store.id === id)) {
-        add(at, `demos[] declares "${id}" but there is no file ${context.env.root}demos/${id}.json`, 'Add the store, or drop the declaration. The registry advertises a preview URL for every declared store.');
       }
       if (!firsts.has(id)) continue;
       if (typeof demo.label !== 'string' || demo.label.trim() === '') {
@@ -934,7 +921,8 @@ export const templateScreenshotRule: Rule = {
       const file = screenshotFile(id, context.exists);
       const where = `${context.env.root}${file}`;
       if (!context.exists(file)) {
-        return [finding(context, 'theme/template-screenshot', 'reject', {
+        // Optional: a design's listing image is captured from its demo store by the platform.
+        return [finding(context, 'theme/template-screenshot', 'warn', {
           where,
           found: `template "${id}" has no screenshot`,
           fix: `Run \`${context.env.capture(id)}\` — it captures this design's first screen at 1280×800 into ${file}. The AI looks at this image before committing to a template — a missing one means a blind pick.`,

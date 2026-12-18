@@ -224,9 +224,11 @@ describe('queek theme add then check', () => {
     for (const structural of ['theme/template-designs', 'theme/template-business', 'theme/demo-stores']) {
       expect([...rules], stderr).not.toContain(structural);
     }
-    for (const todo of ['theme/template-description', 'theme/template-screenshot', 'theme/placeholder-content']) {
+    for (const todo of ['theme/template-description', 'theme/placeholder-content']) {
       expect([...rules], stderr).toContain(todo);
     }
+    // The screenshot is captured from the demo store by the platform: only a to-do, never an error.
+    expect(report.findings.some((finding) => finding.rule === 'theme/template-screenshot' && finding.level !== 'error'), stderr).toBe(true);
     const text = JSON.stringify(errors);
     expect(text).toContain('jewelry');
   }, 180_000);

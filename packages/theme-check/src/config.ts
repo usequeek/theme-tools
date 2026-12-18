@@ -137,6 +137,7 @@ export function warningRuleIds(): string[] {
     'theme/demo-completeness',
     'theme/template-business',
     'theme/template-pages',
+    'theme/template-screenshot',
     'theme/locale-key-naming',
     'theme/locale-file-parity',
     'theme/locale-key-exists',

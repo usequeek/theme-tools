@@ -183,6 +183,7 @@ export const OUTSIDE_THEME_SCRIPTS_ALLOWED = false;
  * no TypeScript, package or server code: nothing of an upload is ever executed.
  */
 export const UPLOAD_CONFIG_FILE = 'theme.config.json';
+// demo.json, theme.jpg and screenshots.json (and demos/) are still accepted from older CLIs; a new CLI no longer packages them.
 export const UPLOAD_ROOT_FILES: ReadonlySet<string> = new Set([UPLOAD_CONFIG_FILE, 'demo.json', 'theme.jpg', 'screenshots.json']);
 export const UPLOAD_FOLDERS = table<RegExp>({
   layout: /\.liquid$/,

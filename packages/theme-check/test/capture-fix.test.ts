@@ -62,7 +62,7 @@ describe('screenshot fix texts use the env capture command', () => {
 
     const template = templateScreenshotRule.run(context()).find((finding) => finding.where === 'theme/demos/food.jpg');
     expect(template?.rule).toBe('theme/template-screenshot');
-    expect(template?.severity).toBe('reject');
+    expect(template?.severity).toBe('warn');
     expect(template?.where).toBe('theme/demos/food.jpg');
   });
 });
