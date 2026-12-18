@@ -142,7 +142,7 @@ function parseCssFresh(file: CssSource): ParsedCss {
 }
 
 /** Liquid inside a `<style>` element is blanked (same length, same lines) so the CSS parser sees plain CSS: a value for an output, nothing for a tag. */
-const blankLiquid = (text: string): string => text.replace(/{{[\s\S]*?}}|{%[\s\S]*?%}/g, (liquid) => liquid.replace(/[^\n]/g, liquid.startsWith('{{') ? '_' : ' '));
+export const blankLiquid = (text: string): string => text.replace(/{{[\s\S]*?}}|{%[\s\S]*?%}/g, (liquid) => liquid.replace(/[^\n]/g, liquid.startsWith('{{') ? '_' : ' '));
 
 function cssSources(theme: LiquidTheme): CssSource[] {
   const sources: CssSource[] = theme.css.map((css) => ({ path: css.path, source: css.source, lineOffset: 0 }));
