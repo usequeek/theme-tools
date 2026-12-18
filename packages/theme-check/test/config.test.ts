@@ -156,7 +156,7 @@ describe('warningRuleIds and renderInitConfig', () => {
       'theme/demo-completeness',
       'theme/template-screenshot',
       'theme/template-business',
-      'theme/template-screenshot',
+      'theme/template-pages',
       'theme/locale-key-naming',
       'theme/locale-file-parity',
       'theme/locale-key-exists',
