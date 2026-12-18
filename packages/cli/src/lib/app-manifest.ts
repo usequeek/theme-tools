@@ -135,10 +135,10 @@ const PHP_TRIM_CHARACTERS = ' \t\n\r\0\x0B';
 const isPhpBlank = (value: string): boolean => [...value].every((character) => PHP_TRIM_CHARACTERS.includes(character));
 /**
  * Parity constant: the derived property key must not end in a bearer suffix
- * (`.claim`, `.reschedule_url`, `.cancel_url`). A field key can hold no dot, so
- * that happens only when the field key is exactly one of these three strings.
+ * (`.claim`, `.reschedule_url`, `.cancel_url`, `.download_url`). A field key can hold no dot, so
+ * that happens only when the field key is exactly one of these four strings.
  */
-const LINE_TEXT_BEARER_KEYS = ['claim', 'reschedule_url', 'cancel_url'];
+const LINE_TEXT_BEARER_KEYS = ['claim', 'reschedule_url', 'cancel_url', 'download_url'];
 const EXTENSION_BLOCK_TYPES = ['app_block', 'app_embed', ACCOUNT_PAGE_TYPE];
 
 /** Key/value shapes that smell like a secret and are refused in the toml. */

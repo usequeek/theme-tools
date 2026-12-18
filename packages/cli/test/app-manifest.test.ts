@@ -721,7 +721,7 @@ describe('line_text (the shopper text input on a product page)', () => {
     field_cap: /^A manifest may declare at most 3 line_text fields\.$/,
     unique_keys: /is already used by another line_text field\.$/,
     derived_key_length: /may be at most \d+ characters for this app|slug is too long to declare a line_text field/,
-    bearer_key: /may not be claim, reschedule_url, cancel_url\.$/,
+    bearer_key: /may not be claim, reschedule_url, cancel_url, download_url\.$/,
     label: /label must not be empty\.$|label is required \(max 120\)\.$/,
     required: /required must be true or false\.$/,
   };
@@ -759,8 +759,8 @@ describe('line_text (the shopper text input on a product page)', () => {
   });
 
   it('refuses a key that equals a bearer suffix and accepts keys that merely contain one', () => {
-    for (const key of ['claim', 'reschedule_url', 'cancel_url']) {
-      expect(message(`${BASE}${LINE_BLOCK}${FIELD.replace('engraving', key)}`), key).toContain('may not be claim, reschedule_url, cancel_url');
+    for (const key of ['claim', 'reschedule_url', 'cancel_url', 'download_url']) {
+      expect(message(`${BASE}${LINE_BLOCK}${FIELD.replace('engraving', key)}`), key).toContain('may not be claim, reschedule_url, cancel_url, download_url');
     }
     for (const key of ['my_claim', 'claim_note', 'reclaim']) {
       expect(message(`${BASE}${LINE_BLOCK}${FIELD.replace('engraving', key)}`), key).toBe('no error');

@@ -772,6 +772,30 @@
       ]
     },
     {
+      "name": "key download_url refused",
+      "slug": "my-app",
+      "proxy": false,
+      "valid": false,
+      "rule": "bearer_key",
+      "blocks": [
+        {
+          "key": "engraving",
+          "title": "Engraving",
+          "targets": [
+            "product"
+          ],
+          "schema": [
+            {
+              "key": "download_url",
+              "label": "Engraving text",
+              "type": "line_text"
+            }
+          ],
+          "available_if": "declared_products"
+        }
+      ]
+    },
+    {
       "name": "key my_claim passes (only the exact strings are refused)",
       "slug": "my-app",
       "proxy": false,
