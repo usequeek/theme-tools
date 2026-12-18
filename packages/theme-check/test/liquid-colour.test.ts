@@ -142,6 +142,28 @@ describe(RULE, () => {
       expect(await where(css('/* hardcoded-colour: intentional - hairline */\n--a: #9B6D4A;\n--b: #3B2715;'))).toEqual(['assets/theme.css:4']);
     });
 
+    it('works as a legal comment, /*! … */', async () => {
+      expect(await messages(css('/*! hardcoded-colour: intentional - the hairline has no colour setting */\n--rule: #9B6D4A;'))).toEqual([]);
+    });
+
+    it('before a rule, covers every declaration of that rule and nothing after it', async () => {
+      const sheet = '/*! hardcoded-colour: intentional - photo backdrop */\n.theme-demo .a {\n  background: #14110F;\n\n  color: #9B6D4A;\n}\n.theme-demo .b { color: #BE865C; }\n';
+      expect(await where({ 'assets/theme.css': sheet })).toEqual(['assets/theme.css:7']);
+    });
+
+    it('on a minified sheet, where the marker sits before its rule on the one line, covers only that rule', async () => {
+      const sheet = '.theme-demo .a{color:#C99068}/*! hardcoded-colour: intentional - photo backdrop */.theme-demo .b{color:#9B6D4A;border-color:#3B2715}.theme-demo .c{color:#BE865C}\n';
+      expect(await messages({ 'assets/theme.css': sheet })).toEqual([
+        '`color: #C99068` is a colour the merchant cannot change',
+        '`color: #BE865C` is a colour the merchant cannot change',
+      ]);
+    });
+
+    it('before an at-rule, covers nothing', async () => {
+      const sheet = '/*! hardcoded-colour: intentional - too wide */\n@media (min-width: 1px) { .theme-demo .a { color: #9B6D4A; } }\n';
+      expect(await messages({ 'assets/theme.css': sheet })).toHaveLength(1);
+    });
+
     it('works in a Liquid file as an HTML or a Liquid comment', async () => {
       expect(await messages(section('<!-- hardcoded-colour: intentional - brand mark colours -->\n<svg viewBox="0 0 1 1"><path fill="#C99068" d="M0 0"/></svg>'))).toEqual([]);
       expect(await messages(section('{% comment %}hardcoded-colour: intentional - brand mark{% endcomment %}\n<p style="color: #C99068">x</p>'))).toEqual([]);

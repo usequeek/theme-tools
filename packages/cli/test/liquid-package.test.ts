@@ -58,6 +58,13 @@ describe('packageLiquidTheme', () => {
     expect(urls.filter((url) => url.endsWith('.woff2')).map((url) => shipped.get(url))).toEqual(['fonts/mini-latin.woff2', 'fonts/mini-latin.woff2']);
   });
 
+  it('keeps a /*! hardcoded-colour marker on the minified sheet, right before the rule it marks', async () => {
+    const source = { 'styles/home.css': '/* gone */\n/*! hardcoded-colour: intentional - photo backdrop */\n.mini-home {\n  background: #14110F;\n}\n.mini-other { color: #9B6D4A; }\n' };
+    const css = readFileSync(join((await pack(miniTheme(source))).dir, 'assets', 'theme.css'), 'utf8');
+    expect(css).not.toContain('gone');
+    expect(css).toContain('/*! hardcoded-colour: intentional - photo backdrop */.mini-home{background:#14110f}');
+  });
+
   it('bundles theme.js to one module with its imports inlined', async () => {
     const packaged = await pack(LIQUID_FIXTURE);
     const js = readFileSync(join(packaged.dir, 'assets', 'theme.js'), 'utf8');

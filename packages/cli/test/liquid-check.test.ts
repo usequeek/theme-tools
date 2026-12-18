@@ -81,6 +81,22 @@ describe('packageAndCheck', () => {
     if (others.length === 0) expect(broken.result.findings.map((item) => item.rule)).toContain('upload/registry');
   });
 
+  it('keeps a /*! hardcoded-colour marker through packaging: the check on the packaged sheet warns only the unmarked colour', async () => {
+    const dir = project();
+    writeFileSync(join(dir, 'assets', 'theme.css'), `${readFileSync(join(dir, 'assets', 'theme.css'), 'utf8')}
+/*! hardcoded-colour: intentional - backdrop behind a photograph */
+.theme-demo .demo-photo {
+  background: #14110F;
+  border-color: #9B6D4A;
+}
+.theme-demo .demo-sale { color: #D43F1F; }
+`);
+    const { result } = await packageAndCheck({ themeDir: dir, outDir: join(scratch(), 'out') });
+    const colours = result.findings.filter((finding) => finding.rule === 'liquid/hardcoded-colour');
+    // One line, the minifier's spelling: the marked rule's two colours are not reported, the sale red is.
+    expect(colours.map((finding) => [finding.where, finding.found])).toEqual([['assets/theme.css:1', '`color: #d43f1f` is a colour the merchant cannot change']]);
+  });
+
   it('tells a Liquid project from a React one, and from a repo theme with a Liquid build beside its manifest.ts', () => {
     expect(liquidProjectDir(project())).not.toBeNull();
     const hybrid = project();

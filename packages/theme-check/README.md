@@ -268,14 +268,15 @@ Not reported:
 - a colour inside a `url(data:…)` image (listed apart by `hardcodedColourSites`, never a warning);
 - `{% schema %}` defaults.
 
-Read the colour from the token that plays its role (the twelve colour settings reach a page as `--brand-bg`, `--brand-surface`, `--brand-surface-muted`, `--brand-text`, `--brand-text-muted`, `--brand-primary`, `--brand-accent`, `--brand-on-accent`, `--brand-border`, `--brand-success`, `--brand-warning`, `--brand-danger`), keeping today's colour as the fallback. A colour no token fits (a hairline, a backdrop behind photographs) stays, marked with its reason on its line or the line above:
+Read the colour from the token that plays its role (the twelve colour settings reach a page as `--brand-bg`, `--brand-surface`, `--brand-surface-muted`, `--brand-text`, `--brand-text-muted`, `--brand-primary`, `--brand-accent`, `--brand-on-accent`, `--brand-border`, `--brand-success`, `--brand-warning`, `--brand-danger`), keeping today's colour as the fallback. A colour no token fits (a hairline, a backdrop behind photographs) stays, marked with its reason right before its rule:
 
 ```css
-/* hardcoded-colour: intentional - the hairline between two bands has no colour setting */
---rs-t-caramel-rule: #9B6D4A;
+/*! hardcoded-colour: intentional - the hairline between two bands has no colour setting */
+.theme-roast .rs-band { border-color: #9B6D4A; }
 ```
 
-A marker covers the lines of its comment and the line after it; one with no reason marks nothing and is itself a warning. `hardcodedColourSites(context)` lists every site, the marked ones with their reasons. The rule reads the files it is given. A packaged Liquid theme's `assets/theme.css` is the `build.styles` sources minified into one line, comments (markers included) dropped, so on a packaged tree (what `queek theme check` and the upload check read) a marked colour is reported again, at `assets/theme.css:1`.
+Write the marker as a legal comment (`/*!`) before the rule: a packaged theme's `assets/theme.css` is minified into one line, and the minifier keeps a `/*!` comment there, before its rule, and drops every other comment and any comment inside a rule. A marker before a rule covers every declaration of that rule and nothing else, in the source and in the packaged sheet alike, so give the colours you keep a rule of their own when the rest should still be checked. A marker inside a rule (`/*` or `/*!`) covers that rule's declarations on its line and the line after, but only in an unminified sheet. In markup, an HTML or Liquid comment holding the marker covers a `style=""` or SVG colour attribute on its line or the line after. A marker with no reason marks nothing and is itself a warning. `hardcodedColourSites(context)` lists every site, the marked ones with their reasons.
+
 ## Uploaded themes
 
 ```ts

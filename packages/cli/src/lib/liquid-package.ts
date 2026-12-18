@@ -149,7 +149,7 @@ function stylesOf(themeDir: string, declared: unknown): readonly string[] {
  * never runs into the next file's first line. Every relative `url()` naming a file of the package becomes that file's
  * sha256 name; one that leaves the theme or names a file the package does not ship is an error (it would 404 when served).
  * The result is minified the way the storefront's image build minified a built-in theme's sheet (esbuild `transform`, CSS
- * loader, `minify`, nothing else), after the `url()`s are rewritten, so the minifier sees the final names.
+ * loader, `minify`, legal comments kept inline), after the `url()`s are rewritten, so the minifier sees the final names.
  */
 async function sheetOf(themeDir: string, slug: string, styles: readonly string[], shipped: ReadonlyMap<string, string>, previous: LiquidPackageState['css'] | undefined): Promise<{ bytes: Buffer; key: string; rebuilt: boolean }> {
   const sources: Array<{ file: string; text: string }> = [];
@@ -182,7 +182,9 @@ async function sheetOf(themeDir: string, slug: string, styles: readonly string[]
     css += text;
   }
   try {
-    css = (await transform(css, { loader: 'css', minify: true, logLevel: 'silent' })).code;
+    // Legal comments (`/*! … */`) stay inline, before the rule that follows them: a `/*! hardcoded-colour: intentional - … */`
+    // marker must reach the check that reads this sheet (esbuild drops every other comment, and any comment inside a rule).
+    css = (await transform(css, { loader: 'css', minify: true, legalComments: 'inline', logLevel: 'silent' })).code;
   } catch (error) {
     const messages = (error as { errors?: Array<{ text: string }> }).errors?.map((problem) => problem.text);
     throw new Error(`${slug}: the stylesheet does not parse: ${messages?.length ? messages.join('; ') : (error as Error).message}`);

@@ -65,9 +65,13 @@ const SCRIM_LIGHTNESS = 0.25;
 /** Over this lightness, a see-through background is a light surface (a tint of the page), not a scrim. */
 const SURFACE_LIGHTNESS = 0.85;
 
-/** `/* hardcoded-colour: intentional - <reason> *\/` (or the same in an HTML or Liquid comment) as the comment's whole text. */
+/**
+ * `/*! hardcoded-colour: intentional - <reason> *\/` as a comment's whole text (`/* … *\/` too, and the same text in an HTML or
+ * Liquid comment on markup). The `!` makes it a legal comment, which a minifier keeps before the rule that follows it.
+ */
 const MARKER = /^\s*!?\s*hardcoded-colour\s*:\s*intentional\b\s*(?:[-–—:]\s*)?([\s\S]*?)\s*$/i;
-const COMMENT = /\/\*([\s\S]*?)\*\/|<!--([\s\S]*?)-->|\{%-?\s*comment\s*-?%\}([\s\S]*?)\{%-?\s*endcomment\s*-?%\}/g;
+/** The comments that mark markup (an attribute): HTML and Liquid comments. A stylesheet's markers are read from its parse tree. */
+const MARKUP_COMMENT = /<!--([\s\S]*?)-->|\{%-?\s*comment\s*-?%\}([\s\S]*?)\{%-?\s*endcomment\s*-?%\}/g;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // values
@@ -290,12 +294,11 @@ interface Marker {
   reason: string;
 }
 
-/** The markers of a file: each covers the lines of its comment and the line after it. A marker with no reason covers nothing. */
-function markersOf(source: string): { markers: Marker[]; unexplained: number[] } {
+/** The markup markers of a Liquid file: each covers the lines of its comment and the line after it. One with no reason covers nothing. */
+function markupMarkersOf(source: string, unexplained: number[]): Marker[] {
   const markers: Marker[] = [];
-  const unexplained: number[] = [];
-  for (const match of source.matchAll(COMMENT)) {
-    const body = match[1] ?? match[2] ?? match[3] ?? '';
+  for (const match of source.matchAll(MARKUP_COMMENT)) {
+    const body = match[1] ?? match[2] ?? '';
     const marker = MARKER.exec(body);
     if (!marker) continue;
     const from = lineOf(source, match.index ?? 0);
@@ -303,29 +306,66 @@ function markersOf(source: string): { markers: Marker[]; unexplained: number[] }
     if (reason === '') unexplained.push(from);
     else markers.push({ from, to: lineOf(source, (match.index ?? 0) + match[0].length) + 1, reason });
   }
-  return { markers, unexplained };
+  return markers;
 }
 
 interface Raw {
   property: string;
   line: number;
   literal: Literal;
+  /** The reason of the stylesheet marker that covers it. */
+  marked?: string;
+  /** In a markup attribute: an HTML or Liquid comment marker on its line or the line above covers it. */
+  markup?: boolean;
+}
+
+const lineIn = (node: postcss.Node, at: 'start' | 'end'): number => node.source?.[at]?.line ?? 1;
+
+/**
+ * Which declarations a stylesheet's markers cover. A marker before a rule (at the top level or in an at-rule) covers that one
+ * rule's declarations: that is where a minifier keeps a `/*!` comment (inline, before the rule, all on one line), so the
+ * same reading holds on a packaged sheet and its source. A marker inside a rule covers that rule's declarations on its
+ * lines and the line after (a minifier drops it; a source check still reads it).
+ */
+function cssMarkers(root: postcss.Root, lineOffset: number, unexplained: number[]): Map<postcss.Declaration, string> {
+  const marked = new Map<postcss.Declaration, string>();
+  root.walkComments((comment) => {
+    const marker = MARKER.exec(comment.text);
+    if (!marker) return;
+    const reason = (marker[1] ?? '').replace(/\s+/g, ' ').trim();
+    if (reason === '') {
+      unexplained.push(lineIn(comment, 'start') + lineOffset);
+      return;
+    }
+    const parent = comment.parent;
+    if (parent?.type === 'rule') {
+      const [from, to] = [lineIn(comment, 'start'), lineIn(comment, 'end') + 1];
+      parent.each((node) => {
+        if (node.type === 'decl' && lineIn(node, 'start') >= from && lineIn(node, 'start') <= to) marked.set(node, reason);
+      });
+      return;
+    }
+    const next = comment.next();
+    if (next?.type === 'rule') next.walkDecls((decl) => void marked.set(decl, reason));
+  });
+  return marked;
 }
 
 /** The literals of a stylesheet's declarations; a sheet that does not parse is `liquid/css-scoped`'s to report. */
-function cssLiterals(css: string, lineOffset: number, into: Raw[]): void {
+function cssLiterals(css: string, lineOffset: number, into: Raw[], unexplained: number[], markup = false): void {
   let root: postcss.Root;
   try {
     root = postcss.parse(css, { map: { prev: false } });
   } catch {
     return;
   }
+  const marked = cssMarkers(root, lineOffset, unexplained);
   root.walkDecls((decl) => {
     if (!decl.prop.startsWith('--') && !COLOUR_PROPERTY.test(decl.prop)) return;
-    const start = (decl.source?.start?.line ?? 1) + lineOffset;
+    const start = lineIn(decl, 'start') + lineOffset;
     const before = `${decl.prop}${decl.raws.between ?? ':'}`;
     for (const literal of literalsOf(decl.value)) {
-      into.push({ property: decl.prop, line: start + (before + decl.value.slice(0, literal.offset)).split('\n').length - 1, literal });
+      into.push({ property: decl.prop, line: start + (before + decl.value.slice(0, literal.offset)).split('\n').length - 1, literal, marked: marked.get(decl), markup });
     }
   });
 }
@@ -341,11 +381,11 @@ function sourceOf(file: LiquidFile, nodes: unknown): { text: string; start: numb
 }
 
 /** The literals of a Liquid file: `<style>` and `{% style %}` blocks, `style=""` and SVG colour attributes. `{% schema %}` is never read. */
-function liquidLiterals(file: LiquidFile, into: Raw[]): void {
+function liquidLiterals(file: LiquidFile, into: Raw[], unexplained: number[]): void {
   walkFile(file, (node) => {
     const raw = node.type === 'HtmlRawNode' ? elementName(node) : node.type === 'LiquidRawTag' ? String(node.name) : null;
     if (raw === 'style' && typeof node.body?.value === 'string') {
-      cssLiterals(blankLiquid(node.body.value), lineOf(file.source, node.blockStartPosition?.end ?? 0) - 1, into);
+      cssLiterals(blankLiquid(node.body.value), lineOf(file.source, node.blockStartPosition?.end ?? 0) - 1, into, unexplained);
       return;
     }
     if (!isElement(node)) return;
@@ -355,8 +395,8 @@ function liquidLiterals(file: LiquidFile, into: Raw[]): void {
       const value = sourceOf(file, attribute.value);
       if (!value) continue;
       const line = lineOf(file.source, value.start);
-      if (name === 'style') cssLiterals(`x{${value.text}}`, line - 1, into);
-      else for (const literal of literalsOf(value.text)) into.push({ property: name ?? '', line, literal });
+      if (name === 'style') cssLiterals(`x{${value.text}}`, line - 1, into, unexplained, true);
+      else for (const literal of literalsOf(value.text)) into.push({ property: name ?? '', line, literal, markup: true });
     }
   });
 }
@@ -364,15 +404,18 @@ function liquidLiterals(file: LiquidFile, into: Raw[]): void {
 /** Every colour a theme file writes out (a stylesheet, or a Liquid file already parsed), flagged or not. */
 export function colourScan(path: string, source: string, file?: LiquidFile): ColourScan {
   const raws: Raw[] = [];
+  const unexplained: number[] = [];
+  let markers: Marker[] = [];
   if (file) {
     if (!file.ast) return { sites: [], unexplained: [] };
-    liquidLiterals(file, raws);
+    liquidLiterals(file, raws, unexplained);
+    markers = markupMarkersOf(source, unexplained);
   } else {
-    cssLiterals(source, 0, raws);
+    cssLiterals(source, 0, raws, unexplained);
   }
-  const { markers, unexplained } = markersOf(source);
+  unexplained.sort((a, b) => a - b);
   const sites: ColourSite[] = [];
-  for (const { property, line, literal } of raws) {
+  for (const { property, line, literal, marked, markup } of raws) {
     const colour = colourOf(literal.text);
     const token = tokenFor(property, literal.text, colour);
     if (literal.dataUri) {
@@ -380,9 +423,9 @@ export function colourScan(path: string, source: string, file?: LiquidFile): Col
       continue;
     }
     if (flaggedAs(property, literal.text, colour) === null) continue;
-    const marker = markers.find((candidate) => line >= candidate.from && line <= candidate.to);
-    sites.push(marker
-      ? { path, line, property, literal: literal.text, status: 'intentional', reason: marker.reason, token }
+    const reason = marked ?? (markup ? markers.find((candidate) => line >= candidate.from && line <= candidate.to)?.reason : undefined);
+    sites.push(reason
+      ? { path, line, property, literal: literal.text, status: 'intentional', reason, token }
       : { path, line, property, literal: literal.text, status: 'flagged', token });
   }
   return { sites, unexplained };
@@ -394,13 +437,13 @@ function check(context: ThemeContext, path: string, source: string, file?: Liqui
   const { sites, unexplained } = colourScan(path, source, file);
   const findings: Finding[] = [];
   for (const line of unexplained) {
-    findings.push(at(context, RULE, 'warn', path, line, 'a `hardcoded-colour: intentional` marker names no reason, so it marks nothing', 'Say why the colour stays: `/* hardcoded-colour: intentional - hairline between bands */`.'));
+    findings.push(at(context, RULE, 'warn', path, line, 'a `hardcoded-colour: intentional` marker names no reason, so it marks nothing', 'Say why the colour stays: `/*! hardcoded-colour: intentional - hairline between bands */`.'));
   }
   for (const site of sites) {
     if (site.status !== 'flagged') continue;
     const kind = flaggedAs(site.property, site.literal, colourOf(site.literal)) ?? 'a colour';
     findings.push(at(context, RULE, 'warn', path, site.line, `\`${site.property}: ${site.literal}\` is ${kind} the merchant cannot change`,
-      `Read it from a token: \`var(${site.token}, ${site.literal})\`. A colour no token fits (a hairline, a photo backdrop) stays with \`/* hardcoded-colour: intentional - <reason> */\` on its line or the line above.`));
+      `Read it from a token: \`var(${site.token}, ${site.literal})\`. A colour no token fits (a hairline, a photo backdrop) stays with \`/*! hardcoded-colour: intentional - <reason> */\` right before its rule (a rule of its own if the rest of the rule should still be checked).`));
   }
   return findings;
 }
