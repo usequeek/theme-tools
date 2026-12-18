@@ -110,7 +110,10 @@ try {
   const check = sh(process.execPath, [queek(), 'theme', 'check', '--format', 'json'], project, true);
   const report = parseReport(check.stdout, 'check after create');
   const rejects = [...new Set(report.findings.filter((f) => f.level === 'error').map((f) => f.rule))].sort();
-  const todo = ['theme/placeholder-content', 'theme/structure', 'theme/template-description', 'theme/template-screenshot', 'theme/template-versions'];
+  const todo = ['theme/placeholder-content', 'theme/structure', 'theme/template-description', 'theme/template-versions'];
+  // The design screenshot is captured from the demo store by the platform: a warning, still on the to-do list.
+  const warned = (r) => [...new Set(r.findings.filter((f) => f.level !== 'error').map((f) => f.rule))];
+  if (!warned(report).includes('theme/template-screenshot')) throw new Error('check after create: expected a theme/template-screenshot warning');
   if (JSON.stringify(rejects) !== JSON.stringify(todo)) throw new Error(`check after create: expected exactly the to-do list ${todo.join(', ')}, got ${rejects.join(', ')}`);
   console.log(`e2e: check ✓ (exactly the to-do list: ${todo.join(', ')})`);
 
@@ -131,6 +134,7 @@ try {
   const added = parseReport(sh(process.execPath, [queek(), 'theme', 'check', '--format', 'json'], project, true).stdout, 'check after add');
   const addedRejects = [...new Set(added.findings.filter((f) => f.level === 'error').map((f) => f.rule))].sort();
   if (JSON.stringify(addedRejects) !== JSON.stringify(todo)) throw new Error(`check after add: expected exactly the to-do list ${todo.join(', ')}, got ${addedRejects.join(', ')}`);
+  if (!warned(added).includes('theme/template-screenshot')) throw new Error('check after add: expected a theme/template-screenshot warning');
   console.log(`e2e: check after add ✓ (still exactly the to-do list: ${todo.join(', ')})`);
 
   sh(process.execPath, [queek(), 'theme', 'package'], project);
@@ -178,7 +182,8 @@ try {
   // leave the to-do list, and nothing else changes.
   const after = parseReport(sh(process.execPath, [queek(), 'theme', 'check', '--json'], project, true).stdout, 'check after screenshot');
   const left = [...new Set(after.findings.filter((f) => f.level === 'error').map((f) => f.rule))].sort();
-  const expected = todo.filter((rule) => rule !== 'theme/structure' && rule !== 'theme/template-screenshot');
+  const expected = todo.filter((rule) => rule !== 'theme/structure');
+  if (warned(after).includes('theme/template-screenshot')) throw new Error('check after screenshot: theme/template-screenshot should be gone');
   if (JSON.stringify(left) !== JSON.stringify(expected)) throw new Error(`check after screenshot: expected ${expected.join(', ')}, got ${left.join(', ')}`);
   console.log(`e2e: check after screenshot ✓ (left: ${expected.join(', ')})`);
   console.log('e2e: all passed');
