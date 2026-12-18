@@ -144,6 +144,23 @@ function stylesOf(themeDir: string, declared: unknown): readonly string[] {
   return declared as string[];
 }
 
+/** A `/*! hardcoded-colour: intentional - … *\/` marker, the whole comment. */
+const COLOUR_MARKER = /\/\*!\s*hardcoded-colour\s*:\s*intentional\b([\s\S]*?)\*\//gi;
+
+/**
+ * Every colour marker made distinct before minifying: esbuild keeps ONE copy of identical legal comments (the last), so a
+ * reason written twice would leave the earlier rule unmarked. A repeat gains ` (2)`, ` (3)`… at the end of its reason.
+ */
+export function distinctMarkers(css: string): string {
+  const seen = new Map<string, number>();
+  return css.replace(COLOUR_MARKER, (whole, rest: string) => {
+    const key = rest.trim();
+    const count = (seen.get(key) ?? 0) + 1;
+    seen.set(key, count);
+    return count === 1 ? whole : `/*! hardcoded-colour: intentional${rest.trimEnd()} (${count}) */`;
+  });
+}
+
 /**
  * The sheet: the style files' bytes one after the other, in order, a newline added to a file that lacks one so a rule
  * never runs into the next file's first line. Every relative `url()` naming a file of the package becomes that file's
@@ -184,7 +201,7 @@ async function sheetOf(themeDir: string, slug: string, styles: readonly string[]
   try {
     // Legal comments (`/*! … */`) stay inline, before the rule that follows them: a `/*! hardcoded-colour: intentional - … */`
     // marker must reach the check that reads this sheet (esbuild drops every other comment, and any comment inside a rule).
-    css = (await transform(css, { loader: 'css', minify: true, legalComments: 'inline', logLevel: 'silent' })).code;
+    css = (await transform(distinctMarkers(css), { loader: 'css', minify: true, legalComments: 'inline', logLevel: 'silent' })).code;
   } catch (error) {
     const messages = (error as { errors?: Array<{ text: string }> }).errors?.map((problem) => problem.text);
     throw new Error(`${slug}: the stylesheet does not parse: ${messages?.length ? messages.join('; ') : (error as Error).message}`);
