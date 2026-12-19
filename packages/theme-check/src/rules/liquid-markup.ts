@@ -480,8 +480,8 @@ const CRAWLER_METAS = new Set(['robots', 'googlebot', 'googlebot-news', 'bingbot
 /** A head tag only `content_for_header` prints (the store's SEO and the page's basics), named for the finding; null for any other. */
 function platformHeadTag(node: Node): string | null {
   const name = elementName(node);
-  const meta = (attributeText(node, 'name') ?? '').toLowerCase();
-  const property = (attributeText(node, 'property') ?? '').toLowerCase();
+  const meta = (attributeText(node, 'name') ?? '').trim().toLowerCase();
+  const property = (attributeText(node, 'property') ?? '').trim().toLowerCase();
   if (name === 'title') return '<title>';
   if (name === 'meta') {
     if (attributesOf(node).some((attribute) => attributeName(attribute) === 'charset')) return '<meta charset>';
@@ -516,10 +516,34 @@ const classText = (element: Node): string => attributesOf(element)
   .join(' ');
 const hasThemeClass = (element: Node, slug: string): boolean => new RegExp(`(?:^|\\s)theme-${slug.replace(/[^a-z0-9-]/gi, '\\$&')}(?:\\s|$)`).test(classText(element));
 
-/** Top-level nodes that print nothing: they may come before a full layout's doctype or a fragment's root. */
-const isQuietTopLevel = (node: Node): boolean => (node.type === 'TextNode' && node.value.trim() === '')
-  || (node.type === 'LiquidRawTag' && (node.name === 'comment' || node.name === 'style'))
-  || (node.type === 'LiquidTag' && SILENT_TOP_LEVEL_TAGS.has(node.name))
+/** HTML's own whitespace: a browser reads any other character (U+00A0, U+FEFF) as text, which closes `<head>`. */
+const HTML_SPACE = /^[\t\n\f\r ]*$/;
+/** The doctype the renderer reads as a full layout (storefront `FULL_LAYOUT`). */
+const HTML_DOCTYPE = /^<!doctype[\t\n\f\r ]+html[\t\n\f\r >]/i;
+/**
+ * Whether the source between `nodes` (and from `from` to `to`) is HTML whitespace only. The parser drops a text node that
+ * JavaScript's `trim()` empties, U+00A0 and U+FEFF included, so those are read from the source itself.
+ */
+function onlyHtmlSpaceBetween(source: string, nodes: readonly Node[], from: number, to: number): boolean {
+  let cursor = from;
+  for (const node of nodes) {
+    const start = node.position?.start ?? cursor;
+    if (!HTML_SPACE.test(source.slice(cursor, start))) return false;
+    cursor = Math.max(cursor, node.position?.end ?? start);
+  }
+  return HTML_SPACE.test(source.slice(cursor, to));
+}
+
+/** Tags that can never print: `{% liquid %}` can (`echo`), so it is not one. */
+const NEVER_PRINTING_TAGS = new Set(['assign', 'capture', 'doc']);
+
+/**
+ * Top-level nodes that print nothing: they may come before a fragment's root, or (`strict`: HTML whitespace only, and no tag
+ * that could print) before a full layout's doctype and around its `<html>`.
+ */
+const isQuietTopLevel = (node: Node, strict: boolean): boolean => (node.type === 'TextNode' && (strict ? HTML_SPACE.test(node.value) : node.value.trim() === ''))
+  || (node.type === 'LiquidRawTag' && (node.name === 'comment' || node.name === 'style' || node.name === 'doc'))
+  || (node.type === 'LiquidTag' && (strict ? NEVER_PRINTING_TAGS : SILENT_TOP_LEVEL_TAGS).has(node.name))
   || node.type === 'HtmlComment';
 
 /**
@@ -586,8 +610,14 @@ function fullLayoutFindings(context: ThemeContext, file: LiquidFile, roots: Node
       if (tag) reject(node, `\`${tag}\` is printed by \`{{ content_for_header }}\` from the store's own settings`, 'Remove it from the layout.', where);
     });
   };
+  // A data script holding `<!--` and `<script` keeps a browser inside it past `</script>`: what follows (the platform head) becomes its text.
+  walk(html, (node) => {
+    if (node.type === 'HtmlRawNode' && node.name === 'script' && /<!--|<script/i.test(String(node.body?.value ?? ''))) {
+      reject(node, 'a `<script>` whose text holds `<!--` or `<script` keeps the browser inside it past `</script>`, swallowing what follows', 'Write `<` in the script as `\\u003c`.');
+    }
+  });
   if (head) {
-    headContent(head.children, file, 0);
+    headContent(head.children, file, 0, [head.blockStartPosition?.end ?? 0, head.blockEndPosition?.start ?? 0], head);
     platformTags(head, file);
   }
   if (body) platformTags(body, file);
@@ -597,10 +627,14 @@ function fullLayoutFindings(context: ThemeContext, file: LiquidFile, roots: Node
   return findings;
 
   /** `<head>` holds only metadata elements, whitespace, comments and Liquid that prints nothing else (a rendered snippet is read too). */
-  function headContent(nodes: unknown, where: LiquidFile, depth: number): void {
-    for (const node of (Array.isArray(nodes) ? nodes : []) as Node[]) {
+  function headContent(nodes: unknown, where: LiquidFile, depth: number, span: readonly [number, number], at: Node): void {
+    const list = (Array.isArray(nodes) ? nodes : []) as Node[];
+    if (!onlyHtmlSpaceBetween(where.source, list, span[0], span[1])) {
+      reject(at, 'text in `<head>` (any character but space, tab or a line break: `&nbsp;` too) closes it: the browser moves it, and everything after it, into `<body>`', 'Remove the text, or move it into `<body>`.', where);
+    }
+    for (const node of list) {
       if (node.type === 'TextNode') {
-        if (node.value.trim() !== '') reject(node, 'text in `<head>` closes it: the browser moves it, and everything after it, into `<body>`', 'Remove the text, or move it into `<body>`.', where);
+        if (!HTML_SPACE.test(node.value)) reject(node, 'text in `<head>` (any character but space, tab or a line break: `&nbsp;` too) closes it: the browser moves it, and everything after it, into `<body>`', 'Remove the text, or move it into `<body>`.', where);
       } else if (isElement(node)) {
         const name = elementName(node);
         if (name === null) {
@@ -623,9 +657,12 @@ function fullLayoutFindings(context: ThemeContext, file: LiquidFile, roots: Node
       } else if (node.type === 'LiquidTag' && node.name === 'render') {
         const snippet = node.markup?.snippet?.type === 'String' ? theme.byPath.get(`snippets/${String(node.markup.snippet.value)}.liquid`) : undefined;
         if (!snippet?.ast || depth >= 3) reject(node, 'a snippet rendered in `<head>` cannot be read here, so what it prints cannot be checked', 'Render a snippet named with a plain string, or write its tags into the layout.', where);
-        else headContent(snippet.ast.children, snippet, depth + 1);
+        else headContent(snippet.ast.children, snippet, depth + 1, [0, snippet.source.length], node);
       } else if (node.type === 'LiquidTag' && QUIET_TAGS.has(node.name)) {
-        for (const branch of (node.children ?? []) as Node[]) headContent(branch.type === 'LiquidBranch' ? branch.children : [branch], where, depth);
+        for (const branch of (node.children ?? []) as Node[]) {
+          const span: readonly [number, number] = [branch.blockStartPosition?.end ?? branch.position?.start ?? 0, branch.blockEndPosition?.start ?? branch.position?.end ?? 0];
+          headContent(branch.type === 'LiquidBranch' ? branch.children : [branch], where, depth, span, node);
+        }
       } else if (!(node.type === 'HtmlComment' || (node.type === 'LiquidRawTag' && (node.name === 'comment' || node.name === 'style')))) {
         reject(node, `\`${node.type === 'LiquidTag' ? `{% ${String(node.name)} %}` : node.type}\` in \`<head>\` may print text, which closes it`, 'Keep only metadata elements and Liquid that prints nothing in `<head>`.', where);
       }
@@ -650,14 +687,20 @@ export const layoutSingleRootRule: Rule = {
     const top = (file.ast.children ?? []) as Node[];
     const roots = top.filter(isElement);
     // A full layout is one whose output STARTS with the doctype (the renderer reads it so): only quiet nodes may come before it.
-    const first = top.find((node) => !isQuietTopLevel(node));
-    const full = first?.type === 'HtmlDoctype';
+    const first = top.find((node) => !isQuietTopLevel(node, true));
+    const isHtmlDoctype = (node: Node | undefined): boolean => node?.type === 'HtmlDoctype' && HTML_DOCTYPE.test(file.source.slice(node.position?.start ?? 0, node.position?.end ?? 0));
+    // What the renderer reads: only HTML whitespace between the quiet nodes before the doctype (U+00A0 is text to it).
+    const leading = first ? top.slice(0, top.indexOf(first)).filter((node) => node.type !== 'TextNode') : [];
+    const full = isHtmlDoctype(first) && onlyHtmlSpaceBetween(file.source, leading, 0, first?.position?.start ?? 0);
     for (const node of top) {
-      if (node.type === 'HtmlDoctype' && node !== first) {
-        findings.push(atNode(context, rule, 'reject', file, node, '`<!doctype html>` is not the first thing the layout prints, so the layout is not read as a full document', 'Put the doctype first (only whitespace, comments and `{% assign %}`-like tags before it), or remove it.'));
+      if (node.type !== 'HtmlDoctype') continue;
+      if (node !== first || !onlyHtmlSpaceBetween(file.source, leading, 0, node.position?.start ?? 0)) {
+        findings.push(atNode(context, rule, 'reject', file, node, '`<!doctype html>` is not the first thing the layout prints, so the layout is not read as a full document', 'Put the doctype first (only space, tab, line breaks, comments, `{% assign %}`, `{% capture %}` and `{% doc %}` before it), or remove it.'));
+      } else if (!full) {
+        findings.push(atNode(context, rule, 'reject', file, node, 'the doctype is not `<!doctype html>`, so the layout is not read as a full document', 'Write `<!doctype html>`.'));
       }
     }
-    const loud = top.filter((node) => !isElement(node) && !isQuietTopLevel(node) && node.type !== 'HtmlDoctype');
+    const loud = top.filter((node) => !isElement(node) && !isQuietTopLevel(node, full) && node.type !== 'HtmlDoctype');
     for (const node of loud) {
       findings.push(atNode(context, rule, 'reject', file, node, full ? 'there is content outside `<html>`' : 'there is content outside the root element; the adapter keeps only the root', full ? 'Move it into `<head>` or `<body>`.' : 'Move it inside the root element, or into the header or footer section.'));
     }

@@ -130,7 +130,7 @@ describe('liquid/layout-single-root: a full layout (the theme owns the document)
 
   it('rejects what would push the platform head out of <head>: an element that is not metadata, text, a Liquid output', async () => {
     expect(found(await check({ 'layout/theme.liquid': doc('<div></div>{{ content_for_header }}') }, rule))).toEqual(['`<div>` in `<head>` closes it: the browser moves it, and everything after it, into `<body>`']);
-    expect(found(await check({ 'layout/theme.liquid': doc('hello {{ content_for_header }}') }, rule))).toEqual(['text in `<head>` closes it: the browser moves it, and everything after it, into `<body>`']);
+    expect(found(await check({ 'layout/theme.liquid': doc('hello {{ content_for_header }}') }, rule))).toEqual(['text in `<head>` (any character but space, tab or a line break: `&nbsp;` too) closes it: the browser moves it, and everything after it, into `<body>`']);
     expect(found(await check({ 'layout/theme.liquid': doc('{{ shop.name }}{{ content_for_header }}') }, rule))).toEqual(['a Liquid output in `<head>` prints text, which closes it']);
     expect(found(await check({ 'layout/theme.liquid': doc('{% increment n %}{{ content_for_header }}') }, rule))).toEqual(['`{% increment %}` in `<head>` may print text, which closes it']);
     // Metadata in Liquid branches, comments, a {% style %} block and a snippet of metadata pass.
@@ -173,6 +173,34 @@ describe('liquid/layout-single-root: a full layout (the theme owns the document)
     expect(await check({ 'layout/theme.liquid': `{% assign x = 1 %}\n<!-- c -->\n${doc().replace(/^.*\n/, '')}` }, rule)).toEqual([]);
     const late = await check({ 'layout/theme.liquid': '<div class="theme-demo">{{ content_for_layout }}</div>\n<!doctype html>\n' }, rule);
     expect(found(late)).toEqual(['`<!doctype html>` is not the first thing the layout prints, so the layout is not read as a full document']);
+  });
+
+  it('only HTML whitespace may sit around content_for_header: &nbsp;, U+00A0 or U+FEFF is text, which closes <head>', async () => {
+    for (const head of ['&nbsp;{{ content_for_header }}', '\u00a0{{ content_for_header }}', '{{ content_for_header }}\ufeff']) {
+      expect(found(await check({ 'layout/theme.liquid': doc(head) }, rule))).toEqual(['text in `<head>` (any character but space, tab or a line break: `&nbsp;` too) closes it: the browser moves it, and everything after it, into `<body>`']);
+    }
+    expect(await check({ 'layout/theme.liquid': doc('\t\r\n {{ content_for_header }} \f\n') }, rule)).toEqual([]);
+  });
+
+  it('rejects a data script whose text holds <!-- or <script (it would swallow the platform head)', async () => {
+    for (const script of ['<script type="application/json"><!--<script></script>', '<script type="application/json">{"a":"<SCRIPT>"}</script>', '<script type="application/json">{"a":"<!--"}</script>']) {
+      expect(found(await check({ 'layout/theme.liquid': doc(`${script}{{ content_for_header }}`) }, rule))).toEqual(['a `<script>` whose text holds `<!--` or `<script` keeps the browser inside it past `</script>`, swallowing what follows']);
+    }
+    expect(await check({ 'layout/theme.liquid': doc('<script type="application/json">{"a":"\\u003cb"}</script>{{ content_for_header }}') }, rule)).toEqual([]);
+  });
+
+  it('a tag that can print before the doctype ({% liquid echo %}) makes the layout a fragment, as the renderer reads it; so does a doctype that is not html', async () => {
+    const body = doc().replace(/^.*\n/, '');
+    expect(found(await check({ 'layout/theme.liquid': `{% liquid echo 'x' %}${body}` }, rule))).toContain('`<!doctype html>` is not the first thing the layout prints, so the layout is not read as a full document');
+    expect(found(await check({ 'layout/theme.liquid': body.replace('<!doctype html>', '<!doctype svg>') }, rule))).toContain('the doctype is not `<!doctype html>`, so the layout is not read as a full document');
+    expect(found(await check({ 'layout/theme.liquid': `\u00a0${body}` }, rule))).toContain('`<!doctype html>` is not the first thing the layout prints, so the layout is not read as a full document');
+    expect(await check({ 'layout/theme.liquid': `{% capture x %}a{% endcapture %}{% doc %}d{% enddoc %}\n<!-- c -->\n${body.replace('<!doctype html>', '<!DOCTYPE HTML>')}` }, rule)).toEqual([]);
+  });
+
+  it('reads a meta name or property trimmed and in any case', async () => {
+    expect(found(await check({ 'layout/theme.liquid': doc('{{ content_for_header }}<meta name=" Robots " content="noindex"><meta property=" OG:Title" content="x">') }, rule))).toEqual([
+      '`<meta name="robots">` is printed by `{{ content_for_header }}` from the store\'s own settings', '`<meta property="og:title">` is printed by `{{ content_for_header }}` from the store\'s own settings',
+    ]);
   });
 
   it('points a fragment rooted at <html> to the doctype', async () => {
