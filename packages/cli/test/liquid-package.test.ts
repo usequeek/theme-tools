@@ -20,6 +20,12 @@ const changed = (before: Record<string, string>, after: Record<string, string>):
   [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((path) => before[path] !== after[path]).sort();
 
 describe('packageLiquidTheme', () => {
+  it('never packages the dev-only demo files, though the theme has them', async () => {
+    expect(existsSync(join(LIQUID_FIXTURE, 'demo.json'))).toBe(true);
+    const packaged = await pack(LIQUID_FIXTURE);
+    expect(Object.keys(packaged.map).filter((path) => /^(demos\/|demo\.json$|theme\.jpg$|screenshots\.json$)/.test(path))).toEqual([]);
+  });
+
   it('writes the same files as the storefront packager it replaces, byte for byte but the sheet, which is minified now', async () => {
     const packaged = await pack(LIQUID_FIXTURE);
     expect(packaged.map).toEqual(GOLDEN);
@@ -136,9 +142,9 @@ describe('packageLiquidTheme, links', () => {
     await expect(pack(file)).rejects.toThrow('snippets/card.liquid is a symbolic link');
 
     const folder = miniTheme();
-    rmSync(join(folder, 'demos'), { recursive: true });
-    symlinkSync(elsewhere, join(folder, 'demos'));
-    await expect(pack(folder)).rejects.toThrow('demos is a symbolic link');
+    rmSync(join(folder, 'locales'), { recursive: true });
+    symlinkSync(elsewhere, join(folder, 'locales'));
+    await expect(pack(folder)).rejects.toThrow('locales is a symbolic link');
 
     const style = miniTheme({ 'styles/home.css': null });
     symlinkSync(join(elsewhere, 'secret.css'), join(style, 'styles', 'home.css'));
@@ -258,10 +264,10 @@ describe('packageLiquidTheme, the next run', () => {
   });
 
   it('removes a file the theme no longer has, and its empty folder', async () => {
-    const { first, second, cold, outDir } = await packagedAndChanged({ 'demos/foods.json': null });
-    expect(changed(first.map, second.map)).toEqual(['demos/foods.json']);
+    const { first, second, cold, outDir } = await packagedAndChanged({ 'locales/en.default.json': null });
+    expect(changed(first.map, second.map)).toEqual(['locales/en.default.json']);
     expect(second.map).toEqual(cold.map);
-    expect(existsSync(join(outDir, 'demos'))).toBe(false);
+    expect(existsSync(join(outDir, 'locales'))).toBe(false);
   });
 });
 
@@ -311,7 +317,7 @@ describe('writeLiquidZip', () => {
     // A zip lists each entry's name in clear in its local header and central directory.
     for (const path of Object.keys(packaged.map)) expect(bytes.includes(Buffer.from(path)), path).toBe(true);
     expect(bytes.includes(Buffer.from('assets/js/'))).toBe(false);
-    expect(readdirSync(packaged.dir).sort()).toEqual(['assets', 'config', 'demo.json', 'demos', 'fonts', 'layout', 'locales', 'screenshots.json', 'sections', 'snippets', 'templates', 'theme.config.json']);
+    expect(readdirSync(packaged.dir).sort()).toEqual(['assets', 'config', 'fonts', 'layout', 'locales', 'sections', 'snippets', 'templates', 'theme.config.json']);
     const again = join(scratch(), 'again.zip');
     await writeLiquidZip(packaged.contents, again);
     expect(readFileSync(again).equals(bytes)).toBe(true);

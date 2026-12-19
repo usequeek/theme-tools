@@ -316,7 +316,7 @@ An uploaded theme holds only theme files, in flat folders:
 
 | Where | What |
 |---|---|
-| top level | `theme.config.json` (required), `demo.json`, `theme.jpg`, `screenshots.json` |
+| top level | `theme.config.json` (required); `demo.json`, `theme.jpg`, `screenshots.json` are optional dev-only files, still accepted from older CLIs |
 | `layout/`, `templates/`, `sections/`, `snippets/` | `.liquid` |
 | `config/` | `settings_schema.json` |
 | `locales/` | `.json` |
