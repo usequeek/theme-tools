@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import type { TemplatePlan } from './naming.js';
 import { SKELETON, renameTheme } from './rename.js';
+import skeletonData from './data/skeleton-store.json' with { type: 'json' };
 
 export type OptionalPage = 'contact' | 'faq';
 export type Assistant = 'claude' | 'gemini';
@@ -157,6 +158,10 @@ export function keepAssistants(projectDir: string, ai: Assistant[] | false): voi
 /** Turn a downloaded starter into the developer's theme. Pure file work: no network, no install. */
 export function setupTheme(projectDir: string, answers: Answers): void {
   const themeDir = join(projectDir, 'theme');
+  // Demo files are optional (0.23): a starter that ships none still gets its local demo store, seeded from the bundled skeleton
+  // store and renamed with the rest of the tree, so `queek dev` and `queek theme add` have one to read.
+  const demo = join(themeDir, 'demo.json');
+  if (!existsSync(demo)) writeFileSync(demo, `${JSON.stringify(skeletonData, null, 2)}\n`);
   renameTheme(themeDir, SKELETON, { slug: answers.slug, prefix: answers.prefix, name: answers.name });
   writeFileSync(join(themeDir, 'theme.config.ts'), themeConfigSource(answers));
   writeDemoStores(themeDir, answers);
