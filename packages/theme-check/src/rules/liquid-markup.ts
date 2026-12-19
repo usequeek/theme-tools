@@ -466,12 +466,97 @@ export const islandPlacementRule = liquidFileRule(
 // ---------------------------------------------------------------------------------------------------------------------
 // structure the editor and the runtime depend on
 
-const isContentForLayout = (node: Node): boolean => node.type === 'LiquidVariableOutput' && node.markup?.expression?.type === 'VariableLookup' && node.markup.expression.name === 'content_for_layout' && node.markup.expression.lookups.length === 0;
+const printsObject = (node: Node, name: string): boolean => node.type === 'LiquidVariableOutput' && node.markup?.expression?.type === 'VariableLookup' && node.markup.expression.name === name && node.markup.expression.lookups.length === 0;
+const isContentForLayout = (node: Node): boolean => printsObject(node, 'content_for_layout');
+const isContentForHeader = (node: Node): boolean => printsObject(node, 'content_for_header');
 const SILENT_TOP_LEVEL_TAGS = new Set(['assign', 'capture', 'liquid', 'doc']);
+
+/** Attributes the platform writes on a full layout's `<html>` and `<body>` at render: a theme's own would be overwritten. */
+const PLATFORM_ATTRIBUTES = table<string[]>({ html: ['lang', 'dir', 'data-mode'], body: ['data-brand-root', 'style'] });
+
+/** A head tag only `content_for_header` prints (the store's SEO and the page's basics), named for the finding; null for any other. */
+function platformHeadTag(node: Node): string | null {
+  const name = elementName(node);
+  const meta = (attributeText(node, 'name') ?? '').toLowerCase();
+  const property = (attributeText(node, 'property') ?? '').toLowerCase();
+  if (name === 'title') return '<title>';
+  if (name === 'meta') {
+    if (attributesOf(node).some((attribute) => attributeName(attribute) === 'charset')) return '<meta charset>';
+    if (['description', 'robots', 'viewport'].includes(meta)) return `<meta name="${meta}">`;
+    if (/^(?:og|twitter):/.test(meta) || /^(?:og|twitter):/.test(property)) return `<meta ${meta ? 'name' : 'property'}="${meta || property}">`;
+  }
+  if (name === 'link') {
+    const rel = (attributeText(node, 'rel') ?? '').toLowerCase().split(/\s+/);
+    if (rel.includes('canonical')) return '<link rel="canonical">';
+    if (rel.includes('alternate') && attributesOf(node).some((attribute) => attributeName(attribute) === 'hreflang')) return '<link rel="alternate" hreflang>';
+  }
+  return null;
+}
+
+/** The text of an element's `class` attributes (Liquid parts left out). */
+const classText = (element: Node): string => attributesOf(element)
+  .filter((attribute) => attributeName(attribute) === 'class')
+  .flatMap((attribute) => (attribute.value as Node[]).filter((part) => part.type === 'TextNode').map((part) => part.value))
+  .join(' ');
+const hasThemeClass = (element: Node, slug: string): boolean => new RegExp(`(?:^|\\s)theme-${slug.replace(/[^a-z0-9-]/gi, '\\$&')}(?:\\s|$)`).test(classText(element));
+
+/**
+ * A full layout (`<!doctype html>` first): the theme's own document. One `<html>` holding `<head>` with
+ * `{{ content_for_header }}` once and `<body class="theme-<slug>">` with `{{ content_for_layout }}` once; the attributes
+ * the platform writes and the head tags only `content_for_header` prints are rejected.
+ */
+function fullLayoutFindings(context: ThemeContext, file: LiquidFile, roots: Node[], slug: string): Finding[] {
+  const rule = 'liquid/layout-single-root';
+  const findings: Finding[] = [];
+  const reject = (node: Node | null, found: string, fix: string): void => {
+    findings.push(node ? atNode(context, rule, 'reject', file, node, found, fix) : at(context, rule, 'reject', file.path, null, found, fix));
+  };
+  const html = roots.length === 1 && elementName(roots[0]!) === 'html' ? roots[0]! : null;
+  if (!html) {
+    reject(null, 'a full layout (it starts with `<!doctype html>`) is one `<html>` element after the doctype', 'Write `<!doctype html><html><head>{{ content_for_header }}</head><body class="theme-<slug>">{{ content_for_layout }}</body></html>`.');
+    return findings;
+  }
+  const part = (name: string): Node | null => ((html.children ?? []) as Node[]).find((node) => isElement(node) && elementName(node) === name) ?? null;
+  const head = part('head');
+  const body = part('body');
+  if (!head || !body) reject(html, 'a full layout\'s `<html>` holds a `<head>` and a `<body>`', 'Write both, each with its closing tag.');
+  const count = (root: unknown, test: (node: Node) => boolean): number => {
+    let found = 0;
+    walk(root, (node) => {
+      if (test(node)) found += 1;
+    });
+    return found;
+  };
+  for (const [object, test, parent, where] of [['content_for_header', isContentForHeader, head, 'head'], ['content_for_layout', isContentForLayout, body, 'body']] as const) {
+    const all = count(file.ast, test);
+    if (all === 1 && parent && count(parent, test) === 1) continue;
+    const found = all === 0 ? `the layout never prints \`{{ ${object} }}\`` : all > 1 ? `\`{{ ${object} }}\` is printed more than once` : `\`{{ ${object} }}\` is outside \`<${where}>\``;
+    reject(null, found, `Print \`{{ ${object} }}\` exactly once, inside \`<${where}>\`${object === 'content_for_header' ? ': it carries the store\'s SEO, consent and the platform\'s scripts' : ''}.`);
+  }
+  for (const [element, name] of [[html, 'html'], [body, 'body']] as const) {
+    if (!element) continue;
+    for (const attribute of attributesOf(element)) {
+      const attrName = attributeName(attribute);
+      if (attrName !== null && PLATFORM_ATTRIBUTES[name]?.includes(attrName)) {
+        reject(attribute, `\`${attrName}\` on \`<${name}>\` is the platform's: it writes the store's value there at render`, 'Remove it.');
+      }
+    }
+  }
+  if (head) {
+    walk(head, (node) => {
+      const tag = isElement(node) ? platformHeadTag(node) : null;
+      if (tag) reject(node, `\`${tag}\` is printed by \`{{ content_for_header }}\` from the store's own settings`, 'Remove it from the layout.');
+    });
+  }
+  if (body && !hasThemeClass(body, slug)) {
+    reject(body, `\`<body>\` has no \`theme-${slug}\` class, so no scoped theme CSS can match`, `Add \`class="theme-${slug}"\` to \`<body>\`.`);
+  }
+  return findings;
+}
 
 export const layoutSingleRootRule: Rule = {
   id: 'liquid/layout-single-root',
-  summary: 'layout/theme.liquid is one root element, carrying class theme-<slug>, around {{ content_for_layout }}',
+  summary: 'layout/theme.liquid is one root element, carrying class theme-<slug>, around {{ content_for_layout }}, or a full document around content_for_header and content_for_layout',
   kind: 'static',
   scope: 'theme',
   run(context) {
@@ -485,15 +570,18 @@ export const layoutSingleRootRule: Rule = {
     const findings: Finding[] = [];
     const top = (file.ast.children ?? []) as Node[];
     const roots = top.filter(isElement);
+    const full = top.some((node) => node.type === 'HtmlDoctype');
     const loud = top.filter((node) => !isElement(node)
       && !(node.type === 'TextNode' && node.value.trim() === '')
       && !(node.type === 'LiquidRawTag' && node.name === 'comment')
       && !(node.type === 'LiquidTag' && SILENT_TOP_LEVEL_TAGS.has(node.name))
       && !(node.type === 'LiquidRawTag' && node.name === 'style')
-      && node.type !== 'HtmlComment');
+      && node.type !== 'HtmlComment'
+      && node.type !== 'HtmlDoctype');
     for (const node of loud) {
-      findings.push(atNode(context, rule, 'reject', file, node, 'there is content outside the root element; the adapter keeps only the root', 'Move it inside the root element, or into the header or footer section.'));
+      findings.push(atNode(context, rule, 'reject', file, node, full ? 'there is content outside `<html>`' : 'there is content outside the root element; the adapter keeps only the root', full ? 'Move it into `<head>` or `<body>`.' : 'Move it inside the root element, or into the header or footer section.'));
     }
+    if (full) return [...findings, ...fullLayoutFindings(context, file, roots, theme.slug)];
     if (roots.length !== 1) {
       findings.push(at(context, rule, 'reject', file.path, null, roots.length === 0 ? 'the layout has no root element' : `the layout has ${roots.length} top-level elements; it must have exactly one`, 'Wrap everything in one element: `<div class="theme-<slug>">{{ content_for_layout }}</div>`.'));
     }
@@ -508,7 +596,7 @@ export const layoutSingleRootRule: Rule = {
     if (root) {
       const name = elementName(root);
       if (name === null || ['html', 'head', 'body', 'script', 'style', 'svg'].includes(name) || root.type === 'HtmlVoidElement') {
-        findings.push(atNode(context, rule, 'reject', file, root, `\`<${name ?? '…'}>\` cannot be the root: Next owns the document, and the root must be an element that can hold the page`, 'Use a `<div>`.'));
+        findings.push(atNode(context, rule, 'reject', file, root, `\`<${name ?? '…'}>\` cannot be the root: the platform owns the document, and the root must be an element that can hold the page`, 'Use a `<div>`, or start the layout with `<!doctype html>` to write the whole document around `{{ content_for_header }}` and `{{ content_for_layout }}`.'));
       }
       let hasContent = false;
       walk(root, (inner) => {
@@ -523,11 +611,7 @@ export const layoutSingleRootRule: Rule = {
           findings.push(atNode(context, rule, 'reject', file, attribute, `the root's \`${attrName ?? 'dynamic'}\` attribute is dropped: only \`class\`, \`id\` and \`data-*\` survive on it`, 'Move the attribute to an element inside the root, or set it from `assets/theme.js`.'));
         }
       }
-      const classText = attributesOf(root)
-        .filter((attribute) => attributeName(attribute) === 'class')
-        .flatMap((attribute) => (attribute.value as Node[]).filter((part) => part.type === 'TextNode').map((part) => part.value))
-        .join(' ');
-      if (!new RegExp(`(?:^|\\s)theme-${theme.slug.replace(/[^a-z0-9-]/gi, '\\$&')}(?:\\s|$)`).test(classText)) {
+      if (!hasThemeClass(root, theme.slug)) {
         findings.push(atNode(context, rule, 'reject', file, root, `the root has no \`theme-${theme.slug}\` class, so no scoped theme CSS can match`, `Add \`class="theme-${theme.slug}"\` to the root element.`));
       }
     }
