@@ -504,8 +504,12 @@ const DECIDING_ATTRIBUTES = new Set(['name', 'rel', 'property', 'http-equiv', 'c
  * platform head included) into `<body>`. `<noscript>` and `<template>` are left out: inside one, the head is inert.
  */
 const HEAD_METADATA = new Set(['meta', 'link', 'style', 'script', 'title', 'base']);
-/** Liquid in `<head>` that prints nothing, or only what its branches print (each branch is checked like the head itself). */
-const QUIET_TAGS = new Set([...SILENT_TOP_LEVEL_TAGS, 'if', 'unless', 'case', 'for']);
+/**
+ * Liquid in `<head>` that prints nothing (`SILENT_HEAD_TAGS`), or only what its branches print (`BRANCHING_TAGS`, each
+ * branch checked like the head itself). Not `{% liquid %}`: its statements (`echo`, `render`) live in its markup and can print.
+ */
+const SILENT_HEAD_TAGS = new Set(['assign', 'capture', 'doc']);
+const BRANCHING_TAGS = new Set(['if', 'unless', 'case', 'for']);
 /** Elements whose content is never live markup: the page printed inside one would be inert or shown as text. */
 const INERT_ELEMENTS = new Set(['noscript', 'template', 'textarea', 'title', 'style', 'script', 'iframe', 'noembed', 'noframes', 'xmp']);
 
@@ -658,12 +662,14 @@ function fullLayoutFindings(context: ThemeContext, file: LiquidFile, roots: Node
         const snippet = node.markup?.snippet?.type === 'String' ? theme.byPath.get(`snippets/${String(node.markup.snippet.value)}.liquid`) : undefined;
         if (!snippet?.ast || depth >= 3) reject(node, 'a snippet rendered in `<head>` cannot be read here, so what it prints cannot be checked', 'Render a snippet named with a plain string, or write its tags into the layout.', where);
         else headContent(snippet.ast.children, snippet, depth + 1, [0, snippet.source.length], node);
-      } else if (node.type === 'LiquidTag' && QUIET_TAGS.has(node.name)) {
+      } else if (node.type === 'LiquidTag' && SILENT_HEAD_TAGS.has(node.name)) {
+        continue;
+      } else if (node.type === 'LiquidTag' && BRANCHING_TAGS.has(node.name)) {
         for (const branch of (node.children ?? []) as Node[]) {
           const span: readonly [number, number] = [branch.blockStartPosition?.end ?? branch.position?.start ?? 0, branch.blockEndPosition?.start ?? branch.position?.end ?? 0];
           headContent(branch.type === 'LiquidBranch' ? branch.children : [branch], where, depth, span, node);
         }
-      } else if (!(node.type === 'HtmlComment' || (node.type === 'LiquidRawTag' && (node.name === 'comment' || node.name === 'style')))) {
+      } else if (!(node.type === 'HtmlComment' || (node.type === 'LiquidRawTag' && (node.name === 'comment' || node.name === 'style' || node.name === 'doc')))) {
         reject(node, `\`${node.type === 'LiquidTag' ? `{% ${String(node.name)} %}` : node.type}\` in \`<head>\` may print text, which closes it`, 'Keep only metadata elements and Liquid that prints nothing in `<head>`.', where);
       }
     }

@@ -133,6 +133,10 @@ describe('liquid/layout-single-root: a full layout (the theme owns the document)
     expect(found(await check({ 'layout/theme.liquid': doc('hello {{ content_for_header }}') }, rule))).toEqual(['text in `<head>` (any character but space, tab or a line break: `&nbsp;` too) closes it: the browser moves it, and everything after it, into `<body>`']);
     expect(found(await check({ 'layout/theme.liquid': doc('{{ shop.name }}{{ content_for_header }}') }, rule))).toEqual(['a Liquid output in `<head>` prints text, which closes it']);
     expect(found(await check({ 'layout/theme.liquid': doc('{% increment n %}{{ content_for_header }}') }, rule))).toEqual(['`{% increment %}` in `<head>` may print text, which closes it']);
+    // {% liquid %} can echo or render from its markup: rejected in <head>, whatever it holds.
+    expect(found(await check({ 'layout/theme.liquid': doc("{% liquid echo 'x' %}{{ content_for_header }}") }, rule))).toEqual(['`{% liquid %}` in `<head>` may print text, which closes it']);
+    expect(found(await check({ 'layout/theme.liquid': doc('{% liquid\n  assign a = 1\n%}{{ content_for_header }}') }, rule))).toEqual(['`{% liquid %}` in `<head>` may print text, which closes it']);
+    expect(await check({ 'layout/theme.liquid': doc('{% assign a = 1 %}{% capture c %}x{% endcapture %}{% doc %}d{% enddoc %}{{ content_for_header }}') }, rule)).toEqual([]);
     // Metadata in Liquid branches, comments, a {% style %} block and a snippet of metadata pass.
     expect(await check({
       'layout/theme.liquid': doc('{% comment %}x{% endcomment %}{% if settings.x %}<meta name="theme-color" content="#000">{% else %}<link rel="icon" href="{{ \'favicon.png\' | asset_url }}">{% endif %}{% render \'head-tags\' %}{{ content_for_header }}'),
