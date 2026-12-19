@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { planTemplates } from '../src/naming.js';
@@ -11,6 +11,21 @@ const answers = (overrides: Partial<Answers> = {}): Answers => ({
   pages: ['contact'], ai: ['claude'], ...overrides,
 });
 const json = (dir: string, path: string) => JSON.parse(readFileSync(join(dir, path), 'utf8'));
+
+describe('setupTheme with a starter that ships no demo files (they are optional)', () => {
+  const dir = starterProject();
+  rmSync(join(dir, 'theme/demo.json'), { force: true });
+  rmSync(join(dir, 'theme/demos'), { recursive: true, force: true });
+  setupTheme(dir, answers());
+
+  it('seeds each template\'s demo store from the bundled skeleton store, renamed to the new theme', () => {
+    const primary = json(dir, 'theme/demo.json');
+    const foods = json(dir, 'theme/demos/foods.json');
+    expect(primary.profile.id).toBe('demo-mo-laundry');
+    expect(foods.profile.id).toBe('demo-mo-laundry-foods');
+    expect(readFileSync(join(dir, 'theme/demo.json'), 'utf8')).not.toMatch(/\bbare\b/);
+  });
+});
 
 describe('setupTheme', () => {
   const dir = starterProject();
