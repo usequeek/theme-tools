@@ -79,7 +79,7 @@ Liquid files are read with an MIT-licensed Liquid and HTML parser, in strict mod
 | `liquid/schema-valid` | error, warning | theme | section `{% schema %}` blocks and `config/settings_schema.json` |
 | `liquid/file-name` | error | theme | section and template file names, and the required cart files |
 | `liquid/no-framework-section` | error | file | no section file for a block or variant Queek renders itself |
-| `liquid/layout-single-root` | error | theme | the layout is one root element with `theme-<slug>` around `{{ content_for_layout }}` |
+| `liquid/layout-single-root` | error | theme | the layout is one root element with `theme-<slug>` around `{{ content_for_layout }}`, or a full document around `{{ content_for_header }}` and `{{ content_for_layout }}` |
 | `liquid/json-in-attribute` | error | file | `\| json` only where its quotes cannot break the markup |
 | `liquid/no-inline-script` | error | file | no inline script, handler, `srcdoc` or `javascript:` link |
 | `liquid/no-raw-text-in-foreign` | error | file | no raw-text element inside `<svg>`, `<math>` or `<noscript>` |
@@ -149,6 +149,28 @@ Queek draws these block types on every theme: `divider`, `embed`, `video`, `tabl
 ### `liquid/layout-single-root`
 
 `layout/theme.liquid` renders exactly one root element around exactly one `{{ content_for_layout }}`, with `class="theme-<slug>"` on it. Queek keeps only the root's `class`, `id` and `data-*` attributes and adds its own markers to it, so other attributes are dropped, and the root cannot be `<html>`, `<head>` or `<body>`.
+
+A layout whose first output is `<!doctype html>` (only space, tab, line breaks, comments, `{% assign %}`, `{% capture %}` and `{% doc %}` before it: `{% liquid %}` can print, and `&nbsp;` or U+FEFF is text) is a **full layout**: the theme writes the whole document, and Queek puts the page into it. A doctype anywhere else is an error.
+
+```liquid
+<!doctype html>
+<html class="no-js">
+  <head>
+    <link rel="icon" href="{{ 'favicon.png' | asset_url }}">
+    {{ content_for_header }}
+  </head>
+  <body class="theme-<slug>">
+    {{ content_for_layout }}
+  </body>
+</html>
+```
+
+- `{{ content_for_header }}` is printed exactly once, as a direct child of `<head>`: not inside another element (`<noscript>` and `<template>` make it inert), a Liquid tag or an attribute. `<head>` holds only `<meta>`, `<link>`, `<style>`, data `<script>`, comments, and Liquid that prints nothing else (`{% if %}` branches and rendered snippets are read the same way): text (any character but space, tab or a line break, `&nbsp;` included) or any other element makes the browser close `<head>` early and move the platform head into `<body>`. A `<script>` whose text holds `<!--` or `<script` is an error: it keeps the browser inside the script past `</script>`; write `<` as `\u003c`. It is the platform's head: charset and viewport, the title, description, canonical, robots, hreflang, Open Graph and Twitter tags from the store's own settings, the consent and platform scripts, the platform and theme stylesheets and the theme's `{% style %}` variables.
+- `{{ content_for_layout }}` is printed exactly once, inside `<body>`, as markup (not in an attribute, `<template>`, `<noscript>` or `<textarea>`): the header section, the page and the footer section.
+- `<body>` carries `class="theme-<slug>"`.
+- Queek writes `lang`, `dir` and `data-mode` on `<html>`, and `data-brand-root` and `style` (the store's brand variables) on `<body>`. A layout that sets any of them is an error.
+- `<title>`, `<meta charset>`, `<meta name="viewport">`, `<meta name="description">` (names and properties read trimmed, in any case), the crawler directives (`robots`, `googlebot`, `googlebot-news`, `bingbot`, any name ending in `bot`), `og:*` and `twitter:*` meta, `<link rel="canonical">` and `<link rel="alternate" hreflang>` are errors anywhere in `<head>` or `<body>` (an SVG's own `<title>` is fine): `content_for_header` prints them. A `<meta>` or `<link>` in `<head>` whose `name`, `rel`, `property`, `http-equiv`, `charset` or `hreflang` is built with Liquid is an error, since it cannot be checked. `<meta http-equiv>` is an error anywhere (`liquid/no-inline-script`).
+- A full layout may add: attributes on `<html>` and `<body>` (other than the ones above), a favicon, font preloads, its own `assets/*.css` stylesheets (loaded after the platform's), other `<meta>` tags, and markup in `<body>` around `{{ content_for_layout }}`.
 
 ### `liquid/json-in-attribute`
 

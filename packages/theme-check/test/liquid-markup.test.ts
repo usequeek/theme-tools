@@ -71,6 +71,148 @@ describe('liquid/layout-single-root', () => {
   });
 });
 
+describe('liquid/layout-single-root: a full layout (the theme owns the document)', () => {
+  const rule = 'liquid/layout-single-root';
+  const doc = (head = '{{ content_for_header }}', body = '<div class="page">{{ content_for_layout }}</div>', html = '<html class="no-js">', bodyTag = '<body class="theme-demo page-width">'): string =>
+    `{%- comment -%} the theme's document {%- endcomment -%}\n<!doctype html>\n${html}\n<head>\n${head}\n</head>\n${bodyTag}${body}</body>\n</html>\n`;
+
+  it('passes the document around content_for_header in <head> and content_for_layout in <body class="theme-<slug>">', async () => {
+    expect(await check({ 'layout/theme.liquid': doc('<meta name="theme-color" content="#000"><link rel="icon" href="{{ \'favicon.png\' | asset_url }}">{{ content_for_header }}<link rel="preload" as="font" href="{{ \'a.woff2\' | asset_url }}" crossorigin>') }, rule)).toEqual([]);
+    // Every other rule passes it too (no-inline-script, remote-asset, ...).
+    expect(errors(await check({ 'layout/theme.liquid': doc() }))).toEqual([]);
+  });
+
+  it('rejects a missing or misplaced content_for_header or content_for_layout', async () => {
+    expect(found(await check({ 'layout/theme.liquid': doc('') }, rule))).toEqual(['the layout never prints `{{ content_for_header }}`']);
+    expect(found(await check({ 'layout/theme.liquid': doc('', '{{ content_for_header }}{{ content_for_layout }}') }, rule))).toEqual(['`{{ content_for_header }}` is not a direct child of `<head>`']);
+    expect(found(await check({ 'layout/theme.liquid': doc('{{ content_for_header }}{{ content_for_header }}') }, rule))).toEqual(['`{{ content_for_header }}` is printed more than once']);
+    expect(found(await check({ 'layout/theme.liquid': doc(undefined, '<div></div>') }, rule))).toEqual(['the layout never prints `{{ content_for_layout }}`']);
+    expect(found(await check({ 'layout/theme.liquid': doc('{{ content_for_header }}{{ content_for_layout }}', '') }, rule))).toEqual(['`{{ content_for_layout }}` is outside `<body>`', 'a Liquid output in `<head>` prints text, which closes it']);
+  });
+
+  it('rejects the attributes the platform writes: lang, dir and data-mode on <html>, data-brand-root and style on <body>', async () => {
+    const findings = found(await check({ 'layout/theme.liquid': doc(undefined, undefined, '<html lang="{{ localization.language.iso_code }}" dir="ltr" data-mode="dark" class="x">', '<body class="theme-demo" data-brand-root style="color:red" data-x="1">') }, rule));
+    expect(findings).toEqual([
+      '`lang` on `<html>` is the platform\'s: it writes the store\'s value there at render',
+      '`dir` on `<html>` is the platform\'s: it writes the store\'s value there at render',
+      '`data-mode` on `<html>` is the platform\'s: it writes the store\'s value there at render',
+      '`data-brand-root` on `<body>` is the platform\'s: it writes the store\'s value there at render',
+      '`style` on `<body>` is the platform\'s: it writes the store\'s value there at render',
+    ]);
+  });
+
+  it.each([
+    ['<title>{{ shop.name }}</title>', '<title>'],
+    ['<meta name="description" content="{{ shop.description }}">', '<meta name="description">'],
+    ['<link rel="canonical" href="/">', '<link rel="canonical">'],
+    ['<meta name="robots" content="noindex">', '<meta name="robots">'],
+    ['<meta property="og:title" content="x">', '<meta property="og:title">'],
+    ['<meta name="twitter:card" content="summary">', '<meta name="twitter:card">'],
+    ['<link rel="alternate" hreflang="fr" href="/fr">', '<link rel="alternate" hreflang>'],
+    ['<meta charset="utf-8">', '<meta charset>'],
+    ['<meta name="viewport" content="width=device-width">', '<meta name="viewport">'],
+    ['{% if x %}<title>x</title>{% endif %}', '<title>'],
+  ])('rejects a head tag only content_for_header prints: %s', async (tag, name) => {
+    const findings = await check({ 'layout/theme.liquid': doc(`{{ content_for_header }}${tag}`) }, rule);
+    expect(errors(findings).map((finding) => finding.found)).toEqual([`\`${name}\` is printed by \`{{ content_for_header }}\` from the store's own settings`]);
+  });
+
+  it('rejects a CSP <meta http-equiv> in the head (liquid/no-inline-script)', async () => {
+    expect(errors(await check({ 'layout/theme.liquid': doc('{{ content_for_header }}<meta http-equiv="Content-Security-Policy" content="default-src *">') })).map((finding) => finding.rule)).toEqual(['liquid/no-inline-script']);
+  });
+
+  it('rejects no <html>, no <head> or <body>, content outside <html>, and a <body> without the theme class', async () => {
+    expect(found(await check({ 'layout/theme.liquid': '<!doctype html><div class="theme-demo">{{ content_for_layout }}</div>' }, rule))[0]).toContain('is one `<html>` element after the doctype');
+    expect(found(await check({ 'layout/theme.liquid': '<!doctype html><html><body class="theme-demo">{{ content_for_header }}{{ content_for_layout }}</body></html>' }, rule))).toContain('a full layout\'s `<html>` holds a `<head>` and a `<body>`');
+    expect(found(await check({ 'layout/theme.liquid': `${doc()}after` }, rule))).toEqual(['there is content outside `<html>`']);
+    expect(found(await check({ 'layout/theme.liquid': doc(undefined, undefined, undefined, '<body class="page">') }, rule))).toEqual(['`<body>` has no `theme-demo` class, so no scoped theme CSS can match']);
+  });
+
+  it('rejects what would push the platform head out of <head>: an element that is not metadata, text, a Liquid output', async () => {
+    expect(found(await check({ 'layout/theme.liquid': doc('<div></div>{{ content_for_header }}') }, rule))).toEqual(['`<div>` in `<head>` closes it: the browser moves it, and everything after it, into `<body>`']);
+    expect(found(await check({ 'layout/theme.liquid': doc('hello {{ content_for_header }}') }, rule))).toEqual(['text in `<head>` (any character but space, tab or a line break: `&nbsp;` too) closes it: the browser moves it, and everything after it, into `<body>`']);
+    expect(found(await check({ 'layout/theme.liquid': doc('{{ shop.name }}{{ content_for_header }}') }, rule))).toEqual(['a Liquid output in `<head>` prints text, which closes it']);
+    expect(found(await check({ 'layout/theme.liquid': doc('{% increment n %}{{ content_for_header }}') }, rule))).toEqual(['`{% increment %}` in `<head>` may print text, which closes it']);
+    // {% liquid %} can echo or render from its markup: rejected in <head>, whatever it holds.
+    expect(found(await check({ 'layout/theme.liquid': doc("{% liquid echo 'x' %}{{ content_for_header }}") }, rule))).toEqual(['`{% liquid %}` in `<head>` may print text, which closes it']);
+    expect(found(await check({ 'layout/theme.liquid': doc('{% liquid\n  assign a = 1\n%}{{ content_for_header }}') }, rule))).toEqual(['`{% liquid %}` in `<head>` may print text, which closes it']);
+    expect(await check({ 'layout/theme.liquid': doc('{% assign a = 1 %}{% capture c %}x{% endcapture %}{% doc %}d{% enddoc %}{{ content_for_header }}') }, rule)).toEqual([]);
+    // Metadata in Liquid branches, comments, a {% style %} block and a snippet of metadata pass.
+    expect(await check({
+      'layout/theme.liquid': doc('{% comment %}x{% endcomment %}{% if settings.x %}<meta name="theme-color" content="#000">{% else %}<link rel="icon" href="{{ \'favicon.png\' | asset_url }}">{% endif %}{% render \'head-tags\' %}{{ content_for_header }}'),
+      'snippets/head-tags.liquid': '<meta name="format-detection" content="telephone=no">\n',
+    }, rule)).toEqual([]);
+    expect(found(await check({ 'layout/theme.liquid': doc('{% render \'head-tags\' %}{{ content_for_header }}'), 'snippets/head-tags.liquid': '<div></div><title>x</title>' }, rule))).toEqual([
+      '`<div>` in `<head>` closes it: the browser moves it, and everything after it, into `<body>`', '`<title>` is printed by `{{ content_for_header }}` from the store\'s own settings',
+    ]);
+  });
+
+  it('rejects content_for_header where it is inert or not a direct child: <noscript>, <template>, an attribute, a Liquid tag', async () => {
+    for (const head of ['<noscript>{{ content_for_header }}</noscript>', '<template>{{ content_for_header }}</template>', '<meta name="x" content="{{ content_for_header }}">', '{% if true %}{{ content_for_header }}{% endif %}']) {
+      expect(found(await check({ 'layout/theme.liquid': doc(head) }, rule))).toContain('`{{ content_for_header }}` is not a direct child of `<head>`');
+    }
+  });
+
+  it('rejects content_for_layout in an attribute or an inert element', async () => {
+    for (const body of ['<div data-x="{{ content_for_layout }}"></div>', '<template>{{ content_for_layout }}</template>', '<noscript>{{ content_for_layout }}</noscript>']) {
+      expect(found(await check({ 'layout/theme.liquid': doc(undefined, body) }, rule))[0]).toContain('is inside an attribute or an element whose content is not live markup');
+    }
+  });
+
+  it('rejects platform tags nested anywhere in <head> or in <body> (an SVG`s own <title> stays), and meta/link whose deciding attributes are Liquid', async () => {
+    expect(found(await check({ 'layout/theme.liquid': doc(undefined, '<div><meta name="description" content="x">{{ content_for_layout }}<svg><title>Logo</title></svg></div>') }, rule))).toEqual(['`<meta name="description">` is printed by `{{ content_for_header }}` from the store\'s own settings']);
+    expect(found(await check({ 'layout/theme.liquid': doc('{{ content_for_header }}<noscript><link rel="canonical" href="/"></noscript>') }, rule))).toContain('`<link rel="canonical">` is printed by `{{ content_for_header }}` from the store\'s own settings');
+    for (const tag of ['<meta name="{{ settings.meta_name }}" content="x">', '<link rel="{{ r }}" href="/x">', '<meta property="{{ p }}" content="x">', '<meta http-equiv="{{ h }}" content="x">']) {
+      expect(found(await check({ 'layout/theme.liquid': doc(`{{ content_for_header }}${tag}`) }, rule))[0]).toContain('is built with Liquid, so whether the tag is one `{{ content_for_header }}` prints cannot be checked');
+    }
+  });
+
+  it('rejects the crawler directives: robots, googlebot, googlebot-news, bingbot and any *bot name', async () => {
+    for (const name of ['googlebot', 'googlebot-news', 'bingbot', 'yandexbot']) {
+      expect(found(await check({ 'layout/theme.liquid': doc(`{{ content_for_header }}<meta name="${name}" content="noindex">`) }, rule))).toEqual([`\`<meta name="${name}">\` is printed by \`{{ content_for_header }}\` from the store's own settings`]);
+    }
+  });
+
+  it('is a full layout only when the doctype comes first; a doctype elsewhere is rejected', async () => {
+    expect(await check({ 'layout/theme.liquid': `{% assign x = 1 %}\n<!-- c -->\n${doc().replace(/^.*\n/, '')}` }, rule)).toEqual([]);
+    const late = await check({ 'layout/theme.liquid': '<div class="theme-demo">{{ content_for_layout }}</div>\n<!doctype html>\n' }, rule);
+    expect(found(late)).toEqual(['`<!doctype html>` is not the first thing the layout prints, so the layout is not read as a full document']);
+  });
+
+  it('only HTML whitespace may sit around content_for_header: &nbsp;, U+00A0 or U+FEFF is text, which closes <head>', async () => {
+    for (const head of ['&nbsp;{{ content_for_header }}', '\u00a0{{ content_for_header }}', '{{ content_for_header }}\ufeff']) {
+      expect(found(await check({ 'layout/theme.liquid': doc(head) }, rule))).toEqual(['text in `<head>` (any character but space, tab or a line break: `&nbsp;` too) closes it: the browser moves it, and everything after it, into `<body>`']);
+    }
+    expect(await check({ 'layout/theme.liquid': doc('\t\r\n {{ content_for_header }} \f\n') }, rule)).toEqual([]);
+  });
+
+  it('rejects a data script whose text holds <!-- or <script (it would swallow the platform head)', async () => {
+    for (const script of ['<script type="application/json"><!--<script></script>', '<script type="application/json">{"a":"<SCRIPT>"}</script>', '<script type="application/json">{"a":"<!--"}</script>']) {
+      expect(found(await check({ 'layout/theme.liquid': doc(`${script}{{ content_for_header }}`) }, rule))).toEqual(['a `<script>` whose text holds `<!--` or `<script` keeps the browser inside it past `</script>`, swallowing what follows']);
+    }
+    expect(await check({ 'layout/theme.liquid': doc('<script type="application/json">{"a":"\\u003cb"}</script>{{ content_for_header }}') }, rule)).toEqual([]);
+  });
+
+  it('a tag that can print before the doctype ({% liquid echo %}) makes the layout a fragment, as the renderer reads it; so does a doctype that is not html', async () => {
+    const body = doc().replace(/^.*\n/, '');
+    expect(found(await check({ 'layout/theme.liquid': `{% liquid echo 'x' %}${body}` }, rule))).toContain('`<!doctype html>` is not the first thing the layout prints, so the layout is not read as a full document');
+    expect(found(await check({ 'layout/theme.liquid': body.replace('<!doctype html>', '<!doctype svg>') }, rule))).toContain('the doctype is not `<!doctype html>`, so the layout is not read as a full document');
+    expect(found(await check({ 'layout/theme.liquid': `\u00a0${body}` }, rule))).toContain('`<!doctype html>` is not the first thing the layout prints, so the layout is not read as a full document');
+    expect(await check({ 'layout/theme.liquid': `{% capture x %}a{% endcapture %}{% doc %}d{% enddoc %}\n<!-- c -->\n${body.replace('<!doctype html>', '<!DOCTYPE HTML>')}` }, rule)).toEqual([]);
+  });
+
+  it('reads a meta name or property trimmed and in any case', async () => {
+    expect(found(await check({ 'layout/theme.liquid': doc('{{ content_for_header }}<meta name=" Robots " content="noindex"><meta property=" OG:Title" content="x">') }, rule))).toEqual([
+      '`<meta name="robots">` is printed by `{{ content_for_header }}` from the store\'s own settings', '`<meta property="og:title">` is printed by `{{ content_for_header }}` from the store\'s own settings',
+    ]);
+  });
+
+  it('points a fragment rooted at <html> to the doctype', async () => {
+    const [finding] = await check({ 'layout/theme.liquid': '<html class="theme-demo">{{ content_for_layout }}</html>' }, rule);
+    expect(finding?.fix).toContain('<!doctype html>');
+  });
+});
+
 describe('liquid/json-in-attribute', () => {
   const rule = 'liquid/json-in-attribute';
   it('flags json in a double-quoted or unquoted attribute, and in plain markup', async () => {

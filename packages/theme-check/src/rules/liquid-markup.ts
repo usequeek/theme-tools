@@ -466,12 +466,219 @@ export const islandPlacementRule = liquidFileRule(
 // ---------------------------------------------------------------------------------------------------------------------
 // structure the editor and the runtime depend on
 
-const isContentForLayout = (node: Node): boolean => node.type === 'LiquidVariableOutput' && node.markup?.expression?.type === 'VariableLookup' && node.markup.expression.name === 'content_for_layout' && node.markup.expression.lookups.length === 0;
+const printsObject = (node: Node, name: string): boolean => node.type === 'LiquidVariableOutput' && node.markup?.expression?.type === 'VariableLookup' && node.markup.expression.name === name && node.markup.expression.lookups.length === 0;
+const isContentForLayout = (node: Node): boolean => printsObject(node, 'content_for_layout');
+const isContentForHeader = (node: Node): boolean => printsObject(node, 'content_for_header');
 const SILENT_TOP_LEVEL_TAGS = new Set(['assign', 'capture', 'liquid', 'doc']);
+
+/** Attributes the platform writes on a full layout's `<html>` and `<body>` at render: a theme's own would be overwritten. */
+const PLATFORM_ATTRIBUTES = table<string[]>({ html: ['lang', 'dir', 'data-mode'], body: ['data-brand-root', 'style'] });
+
+/** Crawler directives `content_for_header` prints from the store's robots setting: `robots`, these crawlers, and any `*bot` name. */
+const CRAWLER_METAS = new Set(['robots', 'googlebot', 'googlebot-news', 'bingbot']);
+
+/** A head tag only `content_for_header` prints (the store's SEO and the page's basics), named for the finding; null for any other. */
+function platformHeadTag(node: Node): string | null {
+  const name = elementName(node);
+  const meta = (attributeText(node, 'name') ?? '').trim().toLowerCase();
+  const property = (attributeText(node, 'property') ?? '').trim().toLowerCase();
+  if (name === 'title') return '<title>';
+  if (name === 'meta') {
+    if (attributesOf(node).some((attribute) => attributeName(attribute) === 'charset')) return '<meta charset>';
+    if (meta === 'description' || meta === 'viewport' || CRAWLER_METAS.has(meta) || meta.endsWith('bot')) return `<meta name="${meta}">`;
+    if (/^(?:og|twitter):/.test(meta) || /^(?:og|twitter):/.test(property)) return `<meta ${meta ? 'name' : 'property'}="${meta || property}">`;
+  }
+  if (name === 'link') {
+    const rel = (attributeText(node, 'rel') ?? '').toLowerCase().split(/\s+/);
+    if (rel.includes('canonical')) return '<link rel="canonical">';
+    if (rel.includes('alternate') && attributesOf(node).some((attribute) => attributeName(attribute) === 'hreflang')) return '<link rel="alternate" hreflang>';
+  }
+  return null;
+}
+
+/** The attributes that make a `<meta>` or `<link>` one of the platform's: built with Liquid, they cannot be checked. */
+const DECIDING_ATTRIBUTES = new Set(['name', 'rel', 'property', 'http-equiv', 'charset', 'hreflang']);
+
+/**
+ * What a browser keeps in `<head>`: any other element, or text, closes the head there and moves everything after it (the
+ * platform head included) into `<body>`. `<noscript>` and `<template>` are left out: inside one, the head is inert.
+ */
+const HEAD_METADATA = new Set(['meta', 'link', 'style', 'script', 'title', 'base']);
+/**
+ * Liquid in `<head>` that prints nothing (`SILENT_HEAD_TAGS`), or only what its branches print (`BRANCHING_TAGS`, each
+ * branch checked like the head itself). Not `{% liquid %}`: its statements (`echo`, `render`) live in its markup and can print.
+ */
+const SILENT_HEAD_TAGS = new Set(['assign', 'capture', 'doc']);
+const BRANCHING_TAGS = new Set(['if', 'unless', 'case', 'for']);
+/** Elements whose content is never live markup: the page printed inside one would be inert or shown as text. */
+const INERT_ELEMENTS = new Set(['noscript', 'template', 'textarea', 'title', 'style', 'script', 'iframe', 'noembed', 'noframes', 'xmp']);
+
+/** The text of an element's `class` attributes (Liquid parts left out). */
+const classText = (element: Node): string => attributesOf(element)
+  .filter((attribute) => attributeName(attribute) === 'class')
+  .flatMap((attribute) => (attribute.value as Node[]).filter((part) => part.type === 'TextNode').map((part) => part.value))
+  .join(' ');
+const hasThemeClass = (element: Node, slug: string): boolean => new RegExp(`(?:^|\\s)theme-${slug.replace(/[^a-z0-9-]/gi, '\\$&')}(?:\\s|$)`).test(classText(element));
+
+/** HTML's own whitespace: a browser reads any other character (U+00A0, U+FEFF) as text, which closes `<head>`. */
+const HTML_SPACE = /^[\t\n\f\r ]*$/;
+/** The doctype the renderer reads as a full layout (storefront `FULL_LAYOUT`). */
+const HTML_DOCTYPE = /^<!doctype[\t\n\f\r ]+html[\t\n\f\r >]/i;
+/**
+ * Whether the source between `nodes` (and from `from` to `to`) is HTML whitespace only. The parser drops a text node that
+ * JavaScript's `trim()` empties, U+00A0 and U+FEFF included, so those are read from the source itself.
+ */
+function onlyHtmlSpaceBetween(source: string, nodes: readonly Node[], from: number, to: number): boolean {
+  let cursor = from;
+  for (const node of nodes) {
+    const start = node.position?.start ?? cursor;
+    if (!HTML_SPACE.test(source.slice(cursor, start))) return false;
+    cursor = Math.max(cursor, node.position?.end ?? start);
+  }
+  return HTML_SPACE.test(source.slice(cursor, to));
+}
+
+/** Tags that can never print: `{% liquid %}` can (`echo`), so it is not one. */
+const NEVER_PRINTING_TAGS = new Set(['assign', 'capture', 'doc']);
+
+/**
+ * Top-level nodes that print nothing: they may come before a fragment's root, or (`strict`: HTML whitespace only, and no tag
+ * that could print) before a full layout's doctype and around its `<html>`.
+ */
+const isQuietTopLevel = (node: Node, strict: boolean): boolean => (node.type === 'TextNode' && (strict ? HTML_SPACE.test(node.value) : node.value.trim() === ''))
+  || (node.type === 'LiquidRawTag' && (node.name === 'comment' || node.name === 'style' || node.name === 'doc'))
+  || (node.type === 'LiquidTag' && (strict ? NEVER_PRINTING_TAGS : SILENT_TOP_LEVEL_TAGS).has(node.name))
+  || node.type === 'HtmlComment';
+
+/**
+ * A full layout (`<!doctype html>` first): the theme's own document. One `<html>` holding `<head>` with
+ * `{{ content_for_header }}` once, as a direct child among metadata elements only, and `<body class="theme-<slug>">` with
+ * `{{ content_for_layout }}` once, as live markup. The attributes the platform writes and the head tags only
+ * `content_for_header` prints are rejected.
+ */
+function fullLayoutFindings(context: ThemeContext, file: LiquidFile, roots: Node[], theme: LiquidTheme): Finding[] {
+  const rule = 'liquid/layout-single-root';
+  const slug = theme.slug;
+  const findings: Finding[] = [];
+  const reject = (node: Node | null, found: string, fix: string, where: LiquidFile = file): void => {
+    findings.push(node ? atNode(context, rule, 'reject', where, node, found, fix) : at(context, rule, 'reject', where.path, null, found, fix));
+  };
+  const html = roots.length === 1 && elementName(roots[0]!) === 'html' ? roots[0]! : null;
+  if (!html) {
+    reject(null, 'a full layout (it starts with `<!doctype html>`) is one `<html>` element after the doctype', 'Write `<!doctype html><html><head>{{ content_for_header }}</head><body class="theme-<slug>">{{ content_for_layout }}</body></html>`.');
+    return findings;
+  }
+  const part = (name: string): Node | null => ((html.children ?? []) as Node[]).find((node) => isElement(node) && elementName(node) === name) ?? null;
+  const head = part('head');
+  const body = part('body');
+  if (!head || !body) reject(html, 'a full layout\'s `<html>` holds a `<head>` and a `<body>`', 'Write both, each with its closing tag.');
+  const count = (root: unknown, test: (node: Node) => boolean): number => {
+    let found = 0;
+    walk(root, (node) => {
+      if (test(node)) found += 1;
+    });
+    return found;
+  };
+  // content_for_header: once, and a direct child of <head> (inside an element, a Liquid tag or an attribute it is closed out or inert).
+  const headers = count(file.ast, isContentForHeader);
+  const direct = ((head?.children ?? []) as Node[]).filter(isContentForHeader).length;
+  if (headers !== 1 || direct !== 1) {
+    const found = headers === 0 ? 'the layout never prints `{{ content_for_header }}`' : headers > 1 ? '`{{ content_for_header }}` is printed more than once' : '`{{ content_for_header }}` is not a direct child of `<head>`';
+    reject(null, found, 'Print `{{ content_for_header }}` exactly once, directly inside `<head>` (not in another element, a Liquid tag or an attribute): it carries the store\'s SEO, consent and the platform\'s scripts.');
+  }
+  // content_for_layout: once, in <body>, where the browser reads it as markup.
+  const layouts: Array<readonly Node[]> = [];
+  walkFile(file, (node, ancestors) => {
+    if (isContentForLayout(node)) layouts.push(ancestors);
+  });
+  const inBody = body !== null && layouts.length === 1 && layouts[0]!.includes(body);
+  if (layouts.length !== 1 || !inBody) {
+    const found = layouts.length === 0 ? 'the layout never prints `{{ content_for_layout }}`' : layouts.length > 1 ? '`{{ content_for_layout }}` is printed more than once' : '`{{ content_for_layout }}` is outside `<body>`';
+    reject(null, found, 'Print `{{ content_for_layout }}` exactly once, inside `<body>`.');
+  } else if (layouts[0]!.some((node) => isAttribute(node) || (isElement(node) && INERT_ELEMENTS.has(elementName(node) ?? '')))) {
+    reject(null, '`{{ content_for_layout }}` is inside an attribute or an element whose content is not live markup (`<template>`, `<noscript>`, `<textarea>`, …)', 'Print it as plain content of `<body>` or of an element such as `<div>` or `<main>`.');
+  }
+  for (const [element, name] of [[html, 'html'], [body, 'body']] as const) {
+    if (!element) continue;
+    for (const attribute of attributesOf(element)) {
+      const attrName = attributeName(attribute);
+      if (attrName !== null && PLATFORM_ATTRIBUTES[name]?.includes(attrName)) {
+        reject(attribute, `\`${attrName}\` on \`<${name}>\` is the platform's: it writes the store's value there at render`, 'Remove it.');
+      }
+    }
+  }
+  const platformTags = (root: Node, where: LiquidFile): void => {
+    walk(root, (node, ancestors) => {
+      if (!isElement(node) || enclosingElements(ancestors).some((name) => name === 'svg' || name === 'math')) return;
+      const tag = platformHeadTag(node);
+      if (tag) reject(node, `\`${tag}\` is printed by \`{{ content_for_header }}\` from the store's own settings`, 'Remove it from the layout.', where);
+    });
+  };
+  // A data script holding `<!--` and `<script` keeps a browser inside it past `</script>`: what follows (the platform head) becomes its text.
+  walk(html, (node) => {
+    if (node.type === 'HtmlRawNode' && node.name === 'script' && /<!--|<script/i.test(String(node.body?.value ?? ''))) {
+      reject(node, 'a `<script>` whose text holds `<!--` or `<script` keeps the browser inside it past `</script>`, swallowing what follows', 'Write `<` in the script as `\\u003c`.');
+    }
+  });
+  if (head) {
+    headContent(head.children, file, 0, [head.blockStartPosition?.end ?? 0, head.blockEndPosition?.start ?? 0], head);
+    platformTags(head, file);
+  }
+  if (body) platformTags(body, file);
+  if (body && !hasThemeClass(body, slug)) {
+    reject(body, `\`<body>\` has no \`theme-${slug}\` class, so no scoped theme CSS can match`, `Add \`class="theme-${slug}"\` to \`<body>\`.`);
+  }
+  return findings;
+
+  /** `<head>` holds only metadata elements, whitespace, comments and Liquid that prints nothing else (a rendered snippet is read too). */
+  function headContent(nodes: unknown, where: LiquidFile, depth: number, span: readonly [number, number], at: Node): void {
+    const list = (Array.isArray(nodes) ? nodes : []) as Node[];
+    if (!onlyHtmlSpaceBetween(where.source, list, span[0], span[1])) {
+      reject(at, 'text in `<head>` (any character but space, tab or a line break: `&nbsp;` too) closes it: the browser moves it, and everything after it, into `<body>`', 'Remove the text, or move it into `<body>`.', where);
+    }
+    for (const node of list) {
+      if (node.type === 'TextNode') {
+        if (!HTML_SPACE.test(node.value)) reject(node, 'text in `<head>` (any character but space, tab or a line break: `&nbsp;` too) closes it: the browser moves it, and everything after it, into `<body>`', 'Remove the text, or move it into `<body>`.', where);
+      } else if (isElement(node)) {
+        const name = elementName(node);
+        if (name === null) {
+          reject(node, 'an element name in `<head>` is built with Liquid, so it cannot be checked', 'Write the tag name out.', where);
+        } else if (!HEAD_METADATA.has(name)) {
+          reject(node, `\`<${name}>\` in \`<head>\` ${name === 'noscript' || name === 'template' ? 'makes what it holds inert there' : 'closes it: the browser moves it, and everything after it, into `<body>`'}`, 'Keep only `<meta>`, `<link>`, `<style>` and data `<script>` in `<head>`; move the rest into `<body>`.', where);
+        } else {
+          // A rendered snippet's own tags (the layout's are walked below).
+          const tag = where === file ? null : platformHeadTag(node);
+          if (tag) reject(node, `\`${tag}\` is printed by \`{{ content_for_header }}\` from the store's own settings`, 'Remove it from the snippet.', where);
+          for (const attribute of name === 'meta' || name === 'link' ? attributesOf(node) : []) {
+            const attrName = attributeName(attribute);
+            if (attrName === null || (DECIDING_ATTRIBUTES.has(attrName) && staticText(attribute.value) === null)) {
+              reject(attribute, `\`<${name}>\`'s \`${attrName ?? 'dynamic'}\` attribute is built with Liquid, so whether the tag is one \`{{ content_for_header }}\` prints cannot be checked`, 'Write that attribute as plain text.', where);
+            }
+          }
+        }
+      } else if (node.type === 'LiquidVariableOutput') {
+        if (!isContentForHeader(node)) reject(node, 'a Liquid output in `<head>` prints text, which closes it', 'Print it inside an element\'s attribute, or move it into `<body>`.', where);
+      } else if (node.type === 'LiquidTag' && node.name === 'render') {
+        const snippet = node.markup?.snippet?.type === 'String' ? theme.byPath.get(`snippets/${String(node.markup.snippet.value)}.liquid`) : undefined;
+        if (!snippet?.ast || depth >= 3) reject(node, 'a snippet rendered in `<head>` cannot be read here, so what it prints cannot be checked', 'Render a snippet named with a plain string, or write its tags into the layout.', where);
+        else headContent(snippet.ast.children, snippet, depth + 1, [0, snippet.source.length], node);
+      } else if (node.type === 'LiquidTag' && SILENT_HEAD_TAGS.has(node.name)) {
+        continue;
+      } else if (node.type === 'LiquidTag' && BRANCHING_TAGS.has(node.name)) {
+        for (const branch of (node.children ?? []) as Node[]) {
+          const span: readonly [number, number] = [branch.blockStartPosition?.end ?? branch.position?.start ?? 0, branch.blockEndPosition?.start ?? branch.position?.end ?? 0];
+          headContent(branch.type === 'LiquidBranch' ? branch.children : [branch], where, depth, span, node);
+        }
+      } else if (!(node.type === 'HtmlComment' || (node.type === 'LiquidRawTag' && (node.name === 'comment' || node.name === 'style' || node.name === 'doc')))) {
+        reject(node, `\`${node.type === 'LiquidTag' ? `{% ${String(node.name)} %}` : node.type}\` in \`<head>\` may print text, which closes it`, 'Keep only metadata elements and Liquid that prints nothing in `<head>`.', where);
+      }
+    }
+  }
+}
 
 export const layoutSingleRootRule: Rule = {
   id: 'liquid/layout-single-root',
-  summary: 'layout/theme.liquid is one root element, carrying class theme-<slug>, around {{ content_for_layout }}',
+  summary: 'layout/theme.liquid is one root element, carrying class theme-<slug>, around {{ content_for_layout }}, or a full document around content_for_header and content_for_layout',
   kind: 'static',
   scope: 'theme',
   run(context) {
@@ -485,15 +692,25 @@ export const layoutSingleRootRule: Rule = {
     const findings: Finding[] = [];
     const top = (file.ast.children ?? []) as Node[];
     const roots = top.filter(isElement);
-    const loud = top.filter((node) => !isElement(node)
-      && !(node.type === 'TextNode' && node.value.trim() === '')
-      && !(node.type === 'LiquidRawTag' && node.name === 'comment')
-      && !(node.type === 'LiquidTag' && SILENT_TOP_LEVEL_TAGS.has(node.name))
-      && !(node.type === 'LiquidRawTag' && node.name === 'style')
-      && node.type !== 'HtmlComment');
-    for (const node of loud) {
-      findings.push(atNode(context, rule, 'reject', file, node, 'there is content outside the root element; the adapter keeps only the root', 'Move it inside the root element, or into the header or footer section.'));
+    // A full layout is one whose output STARTS with the doctype (the renderer reads it so): only quiet nodes may come before it.
+    const first = top.find((node) => !isQuietTopLevel(node, true));
+    const isHtmlDoctype = (node: Node | undefined): boolean => node?.type === 'HtmlDoctype' && HTML_DOCTYPE.test(file.source.slice(node.position?.start ?? 0, node.position?.end ?? 0));
+    // What the renderer reads: only HTML whitespace between the quiet nodes before the doctype (U+00A0 is text to it).
+    const leading = first ? top.slice(0, top.indexOf(first)).filter((node) => node.type !== 'TextNode') : [];
+    const full = isHtmlDoctype(first) && onlyHtmlSpaceBetween(file.source, leading, 0, first?.position?.start ?? 0);
+    for (const node of top) {
+      if (node.type !== 'HtmlDoctype') continue;
+      if (node !== first || !onlyHtmlSpaceBetween(file.source, leading, 0, node.position?.start ?? 0)) {
+        findings.push(atNode(context, rule, 'reject', file, node, '`<!doctype html>` is not the first thing the layout prints, so the layout is not read as a full document', 'Put the doctype first (only space, tab, line breaks, comments, `{% assign %}`, `{% capture %}` and `{% doc %}` before it), or remove it.'));
+      } else if (!full) {
+        findings.push(atNode(context, rule, 'reject', file, node, 'the doctype is not `<!doctype html>`, so the layout is not read as a full document', 'Write `<!doctype html>`.'));
+      }
     }
+    const loud = top.filter((node) => !isElement(node) && !isQuietTopLevel(node, full) && node.type !== 'HtmlDoctype');
+    for (const node of loud) {
+      findings.push(atNode(context, rule, 'reject', file, node, full ? 'there is content outside `<html>`' : 'there is content outside the root element; the adapter keeps only the root', full ? 'Move it into `<head>` or `<body>`.' : 'Move it inside the root element, or into the header or footer section.'));
+    }
+    if (full) return [...findings, ...fullLayoutFindings(context, file, roots, theme)];
     if (roots.length !== 1) {
       findings.push(at(context, rule, 'reject', file.path, null, roots.length === 0 ? 'the layout has no root element' : `the layout has ${roots.length} top-level elements; it must have exactly one`, 'Wrap everything in one element: `<div class="theme-<slug>">{{ content_for_layout }}</div>`.'));
     }
@@ -508,7 +725,7 @@ export const layoutSingleRootRule: Rule = {
     if (root) {
       const name = elementName(root);
       if (name === null || ['html', 'head', 'body', 'script', 'style', 'svg'].includes(name) || root.type === 'HtmlVoidElement') {
-        findings.push(atNode(context, rule, 'reject', file, root, `\`<${name ?? '…'}>\` cannot be the root: Next owns the document, and the root must be an element that can hold the page`, 'Use a `<div>`.'));
+        findings.push(atNode(context, rule, 'reject', file, root, `\`<${name ?? '…'}>\` cannot be the root: the platform owns the document, and the root must be an element that can hold the page`, 'Use a `<div>`, or start the layout with `<!doctype html>` to write the whole document around `{{ content_for_header }}` and `{{ content_for_layout }}`.'));
       }
       let hasContent = false;
       walk(root, (inner) => {
@@ -523,11 +740,7 @@ export const layoutSingleRootRule: Rule = {
           findings.push(atNode(context, rule, 'reject', file, attribute, `the root's \`${attrName ?? 'dynamic'}\` attribute is dropped: only \`class\`, \`id\` and \`data-*\` survive on it`, 'Move the attribute to an element inside the root, or set it from `assets/theme.js`.'));
         }
       }
-      const classText = attributesOf(root)
-        .filter((attribute) => attributeName(attribute) === 'class')
-        .flatMap((attribute) => (attribute.value as Node[]).filter((part) => part.type === 'TextNode').map((part) => part.value))
-        .join(' ');
-      if (!new RegExp(`(?:^|\\s)theme-${theme.slug.replace(/[^a-z0-9-]/gi, '\\$&')}(?:\\s|$)`).test(classText)) {
+      if (!hasThemeClass(root, theme.slug)) {
         findings.push(atNode(context, rule, 'reject', file, root, `the root has no \`theme-${theme.slug}\` class, so no scoped theme CSS can match`, `Add \`class="theme-${theme.slug}"\` to the root element.`));
       }
     }
