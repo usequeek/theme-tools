@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -32,6 +32,17 @@ describe('the Liquid starter', () => {
   it('is recognised by its JSON twin beside a Liquid layout, never by a theme/ folder', () => {
     expect(isLiquidStarter(liquidStarterProject())).toBe(true);
     expect(isLiquidStarter(mkdtempSync(join(tmpdir(), 'not-a-starter-')))).toBe(false);
+  });
+});
+
+describe('a Liquid starter that ships no demo files (they are optional)', () => {
+  it('creates the theme, with each template\'s demo store seeded from the bundled skeleton store and renamed', async () => {
+    const template = liquidStarterProject();
+    for (const path of ['demo.json', 'demos']) rmSync(join(template, path), { recursive: true, force: true });
+    const { dir } = await scaffold({ template, name: 'Mọ́ Laundry', primary: 'laundry' });
+    expect(json(dir, 'demo.json').profile.id).toBe('demo-mo-laundry');
+    expect(json(dir, 'demos/foods.json').profile.id).toBe('demo-mo-laundry-foods');
+    expect(readFileSync(join(dir, 'demo.json'), 'utf8')).not.toMatch(/\bbare\b/);
   });
 });
 

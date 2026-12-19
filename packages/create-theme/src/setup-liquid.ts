@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SKELETON, renameTheme } from './rename.js';
-import { THEME_DESCRIPTION, TEMPLATE_DESCRIPTION, keepAssistants, writeDemoStores, type Answers } from './setup.js';
+import { THEME_DESCRIPTION, TEMPLATE_DESCRIPTION, keepAssistants, seedSkeletonStore, writeDemoStores, type Answers } from './setup.js';
 
 /** The version a new theme starts at, in `theme.config.json` and `config/settings_schema.json` alike. */
 export const STARTING_VERSION = '0.1.0';
@@ -46,6 +46,7 @@ function alignSettingsSchema(projectDir: string): void {
 
 /** Turn a downloaded Liquid starter into the developer's theme. Pure file work: no network, no install. */
 export function setupLiquidTheme(projectDir: string, answers: Answers): void {
+  seedSkeletonStore(projectDir);
   renameTheme(projectDir, SKELETON, { slug: answers.slug, prefix: answers.prefix, name: answers.name }, LIQUID_THEME_PATHS);
   writeFileSync(join(projectDir, 'theme.config.json'), `${JSON.stringify(themeConfigJson(answers), null, 2)}\n`);
   alignSettingsSchema(projectDir);
