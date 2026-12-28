@@ -298,6 +298,8 @@ describe('liquid/island-known', () => {
     // The blog islands read class_name, and blog-related reads heading; the others take nothing more.
     expect(await check({ 'snippets/card.liquid': "{% island 'blog-related', heading: 'x', class_name: 'y' %}{% island 'blog-share', class_name: 'y' %}{% island 'post-categories', class_name: 'y', item_class: 'z' %}" }, rule)).toEqual([]);
     expect(warnings(await check({ 'snippets/card.liquid': "{% island 'blog-share', heading: 'y' %}{% island 'blog-pagination', item_class: 'z' %}" }, rule))).toHaveLength(2);
+    expect(await check({ 'snippets/card.liquid': "{% island 'size-guide', product: product.p_id %}{% island 'product-metafields', product: product.p_id, exclude: 'custom.size_guide' %}" }, rule)).toEqual([]);
+    expect(found(await check({ 'snippets/card.liquid': "{% island 'size-guide' %}" }, rule))).toEqual(['the `size-guide` island needs `product:`; without it nothing is drawn']);
     expect(warnings(await check({ 'snippets/card.liquid': "{% island 'quantity', product: product.p_id %}" }, rule))).toHaveLength(1);
   });
 });
